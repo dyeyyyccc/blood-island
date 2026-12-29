@@ -1,0 +1,174 @@
+namespace island.anim
+
+/// Snappy morph. Duration is the settle time in seconds. Bounce 0 is
+/// critically damped: about 0.3 s and no overshoot.
+pub const MORPH_DURATION: f32 = 0.30
+pub const MORPH_BOUNCE: f32 = 0.0
+/// Contents slide in this far apart, matching the Snappy mockup.
+pub const STAGGER_SECS: f32 = 0.058
+pub const CONTENT_SLIDE: f32 = 28.0
+pub const TAB_SLIDE_SECS: f32 = 0.24
+
+/// Reduce Motion uses a short opacity fade and no travel.
+pub const FADE_SECS: f32 = 0.18
+
+@derive(Copy, Show)
+pub struct Spring {
+    pub value: f32
+    pub velocity: f32
+    pub target: f32
+}
+
+pub fn spring(value: f32) -> island.anim.Spring {
+    island.anim.Spring { value, velocity: 0.0, target: value }
+}
+
+/// Point the spring at a new rest value. Current size and speed stay put, so a
+/// hover that ends mid-flight turns around from wherever the pill is now.
+pub fn Spring.set_target(mut s: island.anim.Spring, target: f32) {
+    s.target = target
+}
+
+/// Advance the spring. Bounce 0 is the Snappy critically damped morph: about
+/// 0.3 s and no overshoot from rest. Safe to call with a new target at any
+/// time: the pill keeps its current size and speed and turns around from there.
+pub fn Spring.step(mut s: island.anim.Spring, dt: f32, duration: f32, bounce: f32) {
+    if dt <= 0.0 { return }
+    let dur = if duration < 0.05 { 0.05 } else { duration }
+    let b = if bounce < -0.9 { -0.9 } else if bounce > 0.9 { 0.9 } else { bounce }
+    let omega = 6.2831855 / dur
+    if b == 0.0 {
+        island.anim.step_critical(mut s, dt, omega)
+    } else {
+        let zeta = if b >= 0.0 { 1.0 - b } else { 1.0 / (1.0 + b) }
+        // Substep so a hitch cannot throw the pill past the screen.
+        let steps: u64 = if dt > 0.032 { 4 } else { 2 }
+        let h = dt / steps.to_f32()
+        let i: u64 = 0
+        while i < steps {
+            let x = s.value - s.target
+            let accel = -2.0 * zeta * omega * s.velocity - omega * omega * x
+            s.velocity = s.velocity + accel * h
+            s.value = s.value + s.velocity * h
+            i += 1
+        }
+    }
+    if island.anim.abs(s.value - s.target) < 0.001 && island.anim.abs(s.velocity) < 0.01 {
+        s.value = s.target
+        s.velocity = 0.0
+    }
+}
+
+/// Closed-form critically damped step. Holds value and velocity, so a mid-flight
+/// target change continues from the live pose.
+priv fn step_critical(mut s: island.anim.Spring, dt: f32, omega: f32) {
+    let x = s.value - s.target
+    let tmp = s.velocity + omega * x
+    let e = island.anim.exp_neg(omega * dt)
+    s.value = s.target + (x + tmp * dt) * e
+    s.velocity = (s.velocity - omega * tmp * dt) * e
+}
+
+pub fn Spring.settled(s: island.anim.Spring) -> bool {
+    s.value == s.target && s.velocity == 0.0
+}
+
+pub fn Spring.snap(mut s: island.anim.Spring, target: f32) {
+    s.value = target
+    s.target = target
+    s.velocity = 0.0
+}
+
+/// Collapsed wings leave as the open page arrives. Tabs, Demo, and the gear
+/// stay hidden until these wings are gone, so alert words cannot cover them.
+pub fn collapsed_opacity(expand: f32) -> f32 {
+    let t = island.layout.clamp01((expand - 0.18) / 0.18)
+    1.0 - island.anim.smooth(t)
+}
+
+/// Expanded contents fade in after the shape starts moving, and fade out
+/// again before the pill is small. The page is laid out to the live size,
+/// so the fade can start well before the pill reaches its open size.
+pub fn expanded_opacity(expand: f32) -> f32 {
+    let t = island.layout.clamp01((expand - 0.26) / 0.34)
+    island.anim.smooth(t)
+}
+
+/// Tab pages crossfade so the outgoing page is gone before the incoming page
+/// is readable. `progress` is the eased 0..1 slide.
+pub fn tab_opacity(progress: f32, outgoing: bool) -> f32 {
+    let t = island.layout.clamp01(progress)
+    if outgoing {
+        1.0 - island.anim.smooth(island.layout.clamp01(t / 0.42))
+    } else {
+        island.anim.smooth(island.layout.clamp01((t - 0.38) / 0.62))
+    }
+}
+
+/// Reduce Motion crossfade. `open` is the destination, `fade` runs 0..1.
+/// Size snaps separately; this curve only fades the two content layers.
+pub fn reduced_opacity(open: bool, fade: f32, expanded_layer: bool) -> f32 {
+    let t = island.anim.smooth(island.layout.clamp01(fade))
+    if expanded_layer {
+        if open { t } else { 1.0 - t }
+    } else {
+        if open { 1.0 - t } else { t }
+    }
+}
+
+pub fn fade_step(fade: f32, dt: f32) -> f32 {
+    let next = fade + dt / island.anim.FADE_SECS
+    if next > 1.0 { 1.0 } else if next < 0.0 { 0.0 } else { next }
+}
+
+/// Critically damped 0..1 ease used by the Snappy mockup. `t` and `duration`
+/// are seconds. The curve never overshoots.
+pub fn snappy(t: f32, duration: f32) -> f32 {
+    if t <= 0.0 { return 0.0 }
+    let dur = if duration < 0.05 { 0.05 } else { duration }
+    if t >= dur { return 1.0 }
+    let w = 8.6
+    let z = t / dur
+    let end = (1.0 + w) * island.anim.exp_neg(w)
+    let num = 1.0 - (1.0 + w * z) * island.anim.exp_neg(w * z)
+    let den = 1.0 - end
+    if den <= 0.0 { 1.0 } else { island.layout.clamp01(num / den) }
+}
+
+/// Progress of staggered item `index` after `elapsed` seconds of a transition.
+pub fn stagger(elapsed: f32, index: u64, duration: f32) -> f32 {
+    let delay = island.anim.STAGGER_SECS * index.to_f32()
+    island.anim.snappy(elapsed - delay, duration)
+}
+
+/// Horizontal slide for a tab page. `progress` is 0..1, `dir` is +1 when the
+/// new page comes from the right. Returns the current x offset in points.
+pub fn tab_slide(progress: f32, dir: f32, distance: f32, outgoing: bool) -> f32 {
+    let t = island.layout.clamp01(progress)
+    if outgoing {
+        -dir * distance * t
+    } else {
+        dir * distance * (1.0 - t)
+    }
+}
+
+/// Mix two tab indices with the Snappy ease. `t` is linear 0..1 progress.
+/// Reduce Motion passes `t = 1` so the highlight sits on the destination.
+pub fn tab_mix(from_ix: f32, to_ix: f32, t: f32) -> f32 {
+    let u = island.layout.clamp01(t)
+    let eased = island.anim.snappy(u * island.anim.TAB_SLIDE_SECS, island.anim.TAB_SLIDE_SECS)
+    from_ix + (to_ix - from_ix) * eased
+}
+
+priv fn exp_neg(x: f32) -> f32 {
+    std.f32.exp(-x)
+}
+
+priv fn smooth(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn abs(x: f32) -> f32 {
+    if x < 0.0 { -x } else { x }
+}
+

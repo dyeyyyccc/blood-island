@@ -1,0 +1,5 @@
+{"sessionId":"synth-null","projectHash":"synth","startTime":"2026-04-08T12:00:00.000Z"}
+{"id":"n1","timestamp":"2026-04-08T12:01:00.000Z","type":"gemini","content":"no tokens yet","tokens":null}
+{"id":"n2","timestamp":"2026-04-08T12:02:00.000Z","type":"gemini","content":"tokens missing"}
+{"id":"n3","timestamp":"2026-04-08T12:03:00.000Z","type":"gemini","tokens":12}
+{"id":"n4","timestamp":"2026-04-08T12:04:00.000Z","type":"user","content":"hello"}

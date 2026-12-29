@@ -1,0 +1,68 @@
+namespace island.scan
+
+test "scanner reads synthetic local stores and leaves missing tools uninstalled" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-scan")?
+        defer tmp.close_quiet()
+        let home = tmp.path()
+        let claude_projects = std.path.join(home, ".claude/projects/synth")
+        std.sys.Fs.make_dir_all(claude_projects)?
+        let fixture = std.sys.Fs.read_text("fixtures/claude-session.jsonl")?
+        std.sys.write_text(std.path.join(claude_projects, "session.jsonl"), fixture)?
+
+        let roots = island.scan.Roots {
+            home
+            claude_dir: std.path.join(home, ".claude")
+            codex_dir: std.path.join(home, ".codex")
+            gemini_dir: std.path.join(home, ".gemini")
+            opencode_db: std.path.join(home, "opencode.db")
+            cursor_support: std.path.join(home, "CursorSupport")
+            cursor_home: std.path.join(home, ".cursor")
+        }
+        let today = std.time.parse_date("2026-04-08")?
+        let report = island.scan.scan_usage(roots, today, 0)
+        assert report.claude.status is .Ready
+        assert report.claude.counts.total == 106
+        assert report.codex.status is .NotInstalled
+        assert report.gemini.status is .NotInstalled
+        assert report.opencode.status is .NotInstalled
+        assert report.cursor.status is .NotInstalled
+    }
+}
+
+test "opencode sqlite fixture counts today's message tokens" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-opencode")?
+        defer tmp.close_quiet()
+        let db_path = tmp.join("opencode.db")?
+        let data = std.sys.Fs.read_text("fixtures/opencode-message.json")?
+        let db = bsqlite.Database.open_rw(db_path)?
+        let sql: str = "INSERT INTO message (id, session_id, time_created, data) VALUES ('msg_synth', 'ses_synth', 1775649660000, '"
+        sql.push(data.trim())
+        sql.push("')")
+        let wrote = try {
+            db.exec("CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)")?
+            db.exec(sql)?
+            true
+        } catch {
+            bsqlite.Error.Io | bsqlite.Error.Truncated | bsqlite.Error.Corrupt | bsqlite.Error.InvalidHeader | bsqlite.Error.Unsupported | bsqlite.Error.Sql { .. } | bsqlite.Error.NotFound | bsqlite.Error.Usage | bsqlite.Error.Ambiguous | bsqlite.Error.IntegerOverflow | bsqlite.Error.ResourceLimit | bsqlite.Error.Full | bsqlite.Error.BrokenPipe | bsqlite.Error.Busy | bsqlite.Error.Constraint | bsqlite.Error.Mismatch | bsqlite.Error.Transaction => false
+        }
+        db.close()
+        assert wrote
+
+        let today = std.time.parse_date("2026-04-08")?
+        let roots = island.scan.Roots {
+            home: tmp.path()
+            claude_dir: tmp.join("no-claude")?
+            codex_dir: tmp.join("no-codex")?
+            gemini_dir: tmp.join("no-gemini")?
+            opencode_db: db_path
+            cursor_support: tmp.join("no-cursor")?
+            cursor_home: tmp.join("no-cursor-home")?
+        }
+        let report = island.scan.scan_usage(roots, today, 0)
+        assert report.opencode.status is .Ready
+        assert report.opencode.counts.total == 80
+        assert report.opencode.counts.input == 20
+    }
+}

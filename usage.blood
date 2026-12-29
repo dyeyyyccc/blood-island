@@ -1,0 +1,211 @@
+namespace island.usage
+
+/// One tool's reading for the local calendar day. Totals are only filled when
+/// `status` is `.Ready`. A missing tool or an unreadable store never becomes a
+/// made-up zero.
+@derive(Copy, Eq, Show)
+pub enum Status {
+    Ready
+    NotInstalled
+    Unavailable
+    Error
+}
+
+@derive(Copy)
+pub struct Counts {
+    pub input: u64
+    pub output: u64
+    pub cache_read: u64
+    pub cache_write: u64
+    pub total: u64
+    pub events: u64
+}
+
+pub struct Reading {
+    pub name: str
+    pub status: island.usage.Status
+    pub counts: island.usage.Counts
+    pub detail: str
+}
+
+pub struct Report {
+    pub claude: island.usage.Reading
+    pub codex: island.usage.Reading
+    pub cursor: island.usage.Reading
+    pub gemini: island.usage.Reading
+    pub opencode: island.usage.Reading
+}
+
+pub fn zero() -> island.usage.Counts {
+    island.usage.Counts { input: 0, output: 0, cache_read: 0, cache_write: 0, total: 0, events: 0 }
+}
+
+pub fn reading(name: str, status: island.usage.Status, counts: island.usage.Counts, detail: str) -> island.usage.Reading {
+    island.usage.Reading { name: name.clone(), status, counts, detail: detail.clone() }
+}
+
+pub fn Counts.add(mut c: island.usage.Counts, other: island.usage.Counts) {
+    c.input += other.input
+    c.output += other.output
+    c.cache_read += other.cache_read
+    c.cache_write += other.cache_write
+    c.total += other.total
+    c.events += other.events
+}
+
+/// Claude Code reports cache tokens beside input, so the day's total adds them.
+pub fn claude_total(input: u64, output: u64, cache_read: u64, cache_write: u64) -> u64 {
+    input + output + cache_read + cache_write
+}
+
+/// Codex and Gemini already count cached tokens inside input.
+pub fn nested_total(input: u64, output: u64) -> u64 {
+    input + output
+}
+
+pub fn on_day(ts: std.time.Timestamp, today: std.time.Date, offset_s: i64) -> bool {
+    std.time.at_offset(ts, offset_s).date == today
+}
+
+pub fn parse_stamp(text: str) -> Option<std.time.Timestamp> {
+    let ts = std.time.parse_rfc3339(text) catch { std.Malformed { .. } => return .None }
+    .Some(ts)
+}
+
+pub fn stamp_from_ms(ms: i64) -> Option<std.time.Timestamp> {
+    let epoch = std.time.parse_rfc3339("1970-01-01T00:00:00Z") catch { std.Malformed { .. } => return .None }
+    let ts = std.time.add(epoch, std.time.millis(ms)) catch { std.Overflow { .. } => return .None }
+    .Some(ts)
+}
+
+pub fn line(r: island.usage.Reading) -> str {
+    let status = match r.status {
+        .Ready => "ready"
+        .NotInstalled => "not_installed"
+        .Unavailable => "unavailable"
+        .Error => "error"
+    }
+    let out: str = ""
+    out.push(r.name)
+    out.push("\t")
+    out.push(status)
+    out.push("\t")
+    std.text.push_u64(mut out, r.counts.input)
+    out.push("\t")
+    std.text.push_u64(mut out, r.counts.output)
+    out.push("\t")
+    std.text.push_u64(mut out, r.counts.cache_read)
+    out.push("\t")
+    std.text.push_u64(mut out, r.counts.cache_write)
+    out.push("\t")
+    std.text.push_u64(mut out, r.counts.total)
+    out.push("\t")
+    out.push(r.detail.replace("\t", " ").replace("\n", " "))
+    out
+}
+
+pub fn parse_line(text: str) -> Option<island.usage.Reading> {
+    let parts = text.split("\t")
+    if parts.len() < 8 { return .None }
+    let status = match parts[1] {
+        "ready" => island.usage.Status.Ready
+        "not_installed" => island.usage.Status.NotInstalled
+        "unavailable" => island.usage.Status.Unavailable
+        "error" => island.usage.Status.Error
+        _ => return .None
+    }
+    let input = std.num.parse_u64(parts[2]) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    let output = std.num.parse_u64(parts[3]) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    let cache_read = std.num.parse_u64(parts[4]) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    let cache_write = std.num.parse_u64(parts[5]) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    let total = std.num.parse_u64(parts[6]) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    .Some(island.usage.Reading {
+        name: parts[0].clone()
+        status
+        counts: island.usage.Counts { input, output, cache_read, cache_write, total, events: 0 }
+        detail: parts[7].clone()
+    })
+}
+
+pub fn parse_report(text: str) -> Option<island.usage.Report> {
+    let lines = text.lines()
+    if lines.len() < 5 { return .None }
+    let .Some(claude) = island.usage.parse_line(lines[0]) else { return .None }
+    let .Some(codex) = island.usage.parse_line(lines[1]) else { return .None }
+    let .Some(cursor) = island.usage.parse_line(lines[2]) else { return .None }
+    let .Some(gemini) = island.usage.parse_line(lines[3]) else { return .None }
+    let .Some(opencode) = island.usage.parse_line(lines[4]) else { return .None }
+    .Some(island.usage.Report { claude, codex, cursor, gemini, opencode })
+}
+
+pub fn encode_report(r: island.usage.Report) -> str {
+    let out: str = ""
+    out.push(island.usage.line(r.claude))
+    out.push("\n")
+    out.push(island.usage.line(r.codex))
+    out.push("\n")
+    out.push(island.usage.line(r.cursor))
+    out.push("\n")
+    out.push(island.usage.line(r.gemini))
+    out.push("\n")
+    out.push(island.usage.line(r.opencode))
+    out.push("\n")
+    out
+}
+
+pub fn summary(r: island.usage.Reading) -> str {
+    match r.status {
+        .Ready => {
+            let n = island.usage.commas(r.counts.total)
+            "$n tokens today"
+        }
+        .NotInstalled => "not installed"
+        .Unavailable => "unavailable"
+        .Error => "could not read"
+    }
+}
+
+pub fn commas(n: u64) -> str {
+    let raw: str = ""
+    std.text.push_u64(mut raw, n)
+    if raw.len() <= 3 { return raw }
+    let out: str = ""
+    let len = raw.len()
+    let i: u64 = 0
+    while i < len {
+        if i > 0 && (len - i) % 3 == 0 { out.push(",") }
+        let ch = raw[i..i + 1]
+        out.push(ch)
+        i += 1
+    }
+    out
+}
+
+pub fn json_u64(c: std.json.Cursor, key: str) -> u64 {
+    let v = c.opt_u64(key) catch { std.json.Bad { .. } => .None }
+    if v is .Some(n) { n } else { 0 }
+}
+
+pub fn json_has_number(c: std.json.Cursor, key: str) -> bool {
+    let v = c.opt_u64(key) catch { std.json.Bad { .. } => .None }
+    if v is .Some(_) { return true }
+    let i = c.opt_i64(key) catch { std.json.Bad { .. } => .None }
+    if i is .Some(n) && n >= 0 { return true }
+    let f = c.opt_f64(key) catch { std.json.Bad { .. } => .None }
+    f is .Some(x) && x >= 0.0
+}

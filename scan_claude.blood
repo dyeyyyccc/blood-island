@@ -1,0 +1,63 @@
+namespace island.scan
+
+pub fn scan_claude(roots: island.scan.Roots, today: std.time.Date, offset_s: i64) -> island.usage.Reading needs { std.sys.Env, std.sys.Fs } {
+    let projects = std.path.join(roots.claude_dir, "projects")
+    let installed = island.scan.dir_exists(projects) || island.scan.dir_exists(roots.claude_dir) || island.scan.on_path("claude")
+    if !installed {
+        return island.usage.reading("Claude Code", .NotInstalled, island.usage.zero(), "Claude Code is not installed")
+    }
+    if !island.scan.dir_exists(projects) {
+        return island.usage.reading("Claude Code", .Ready, island.usage.zero(), "no session logs yet")
+    }
+    let files: Vec<str> = []
+    let blocked = false
+    island.scan.collect_claude_jsonl(projects, 0, mut files, mut blocked)
+    let joined: str = ""
+    let saw = false
+    let nonempty = false
+    for path in files {
+        match island.scan.read_claude_log(path) {
+            .Body(body) => {
+                if body.trim().is_empty() { continue }
+                nonempty = true
+                if island.usage.claude_has_usage(body) { saw = true }
+                joined.push(body)
+                if !body.ends_with("\n") { joined.push("\n") }
+            }
+            .Gone => {}
+            .Unreadable => blocked = true
+        }
+    }
+    let counts = island.usage.claude_jsonl(joined, today, offset_s)
+    island.scan.finish_reading("Claude Code", counts, saw, blocked, nonempty, "local session logs")
+}
+
+fn collect_claude_jsonl(dir: str, depth: u64, mut files: Vec<str>, mut blocked: bool) needs { std.sys.Fs } {
+    if depth > 8 { return }
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => {
+        blocked = true
+        return
+    } }
+    for entry in entries {
+        let path = std.path.join(dir, entry.name)
+        if entry.kind is .Dir {
+            island.scan.collect_claude_jsonl(path, depth + 1, mut files, mut blocked)
+        } else if entry.kind is .File || entry.kind is .Symlink {
+            if entry.name.ends_with(".jsonl") { files.push(path.clone()) }
+        }
+    }
+}
+
+fn read_claude_log(path: str) -> island.scan.LogRead needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return .Gone }
+    if st.kind is .File && st.len > 64 * 1024 * 1024 { return .Unreadable }
+    let bytes = std.sys.Fs.read_regular_bounded(path, 64 * 1024 * 1024) catch { std.sys.IoError { .. } => {
+        let still = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return .Gone }
+        let _ = still
+        return .Unreadable
+    } }
+    if bytes.len() > 64 * 1024 * 1024 { return .Unreadable }
+    let raw = std.bytes.Bytes.into_vec(bytes)
+    let s = std.text.from_utf8(raw) catch { std.Malformed { .. } => return .Unreadable }
+    .Body(s)
+}

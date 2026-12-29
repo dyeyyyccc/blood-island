@@ -1,0 +1,9 @@
+{
+  "sessionId": "synth-legacy",
+  "projectHash": "synth",
+  "startTime": "2026-04-08T08:00:00.000Z",
+  "messages": [
+    {"id": "u1", "type": "user", "content": "synthetic"},
+    {"id": "m1", "type": "gemini", "timestamp": "2026-04-08T08:01:00.000Z", "tokens": {"input": 40, "output": 6, "cached": 10, "thoughts": 2, "tool": 1, "total": 49}}
+  ]
+}

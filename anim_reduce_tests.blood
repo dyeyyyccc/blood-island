@@ -1,0 +1,63 @@
+namespace island.anim
+
+test "reduce motion crossfades the two layers" {
+    assert island.anim.reduced_opacity(true, 0.0, true) == 0.0
+    assert island.anim.reduced_opacity(true, 0.0, false) == 1.0
+    assert island.anim.reduced_opacity(true, 1.0, true) == 1.0
+    assert island.anim.reduced_opacity(true, 1.0, false) == 0.0
+    assert island.anim.reduced_opacity(false, 1.0, true) == 0.0
+    assert island.anim.reduced_opacity(false, 1.0, false) == 1.0
+    let mid_open = island.anim.reduced_opacity(true, 0.5, true)
+    assert mid_open > 0.0
+    assert mid_open < 1.0
+}
+
+test "fade_step advances and caps at one" {
+    assert island.anim.fade_step(0.0, 0.0) == 0.0
+    let half = island.anim.fade_step(0.0, island.anim.FADE_SECS * 0.5)
+    assert half > 0.4
+    assert half < 0.6
+    assert island.anim.fade_step(0.9, 1.0) == 1.0
+    assert island.anim.fade_step(0.2, -1.0) == 0.0
+}
+
+test "snap settles immediately at the target" {
+    let s = island.anim.spring(0.0)
+    s.set_target(1.0)
+    s.step(0.016, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+    assert !s.settled()
+    s.snap(1.0)
+    assert s.settled()
+    assert s.value == 1.0
+    assert s.target == 1.0
+    assert s.velocity == 0.0
+}
+
+test "opacity curves reach their ends at the documented expand marks" {
+    assert island.anim.collapsed_opacity(0.36) == 0.0
+    assert island.anim.expanded_opacity(0.26) == 0.0
+    assert island.anim.expanded_opacity(0.60) == 1.0
+    let mid = island.anim.expanded_opacity(0.45)
+    assert mid > 0.0
+    assert mid < 1.0
+}
+
+test "a zero or negative dt leaves the spring unchanged" {
+    let s = island.anim.spring(0.25)
+    s.set_target(1.0)
+    s.step(0.0, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+    assert s.value == 0.25
+    s.step(-0.016, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+    assert s.value == 0.25
+}
+
+test "Reduce Motion snap skips travel and tab mix can rest on the destination" {
+    let s = island.anim.spring(0.0)
+    s.set_target(1.0)
+    s.snap(1.0)
+    assert s.settled()
+    assert s.value == 1.0
+    assert island.anim.tab_mix(0.0, 2.0, 1.0) == 2.0
+    assert island.anim.tab_slide(1.0, 1.0, island.anim.CONTENT_SLIDE, false) == 0.0
+    assert island.anim.tab_slide(1.0, 1.0, island.anim.CONTENT_SLIDE, true) == -island.anim.CONTENT_SLIDE
+}

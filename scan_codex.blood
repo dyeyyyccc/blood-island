@@ -1,0 +1,64 @@
+namespace island.scan
+
+pub fn scan_codex(roots: island.scan.Roots, today: std.time.Date, offset_s: i64) -> island.usage.Reading needs { std.sys.Env, std.sys.Fs } {
+    let sessions = std.path.join(roots.codex_dir, "sessions")
+    let archived = std.path.join(roots.codex_dir, "archived_sessions")
+    let installed = island.scan.dir_exists(sessions) || island.scan.dir_exists(roots.codex_dir) || island.scan.on_path("codex")
+    if !installed {
+        return island.usage.reading("Codex", .NotInstalled, island.usage.zero(), "Codex is not installed")
+    }
+    let counts = island.usage.zero()
+    let seen: Set<str> = Set.new()
+    let saw = false
+    let blocked = false
+    let nonempty = false
+    island.scan.add_codex_tree(sessions, today, offset_s, mut seen, mut counts, mut saw, mut blocked, mut nonempty)
+    island.scan.add_codex_tree(archived, today, offset_s, mut seen, mut counts, mut saw, mut blocked, mut nonempty)
+    island.scan.finish_reading("Codex", counts, saw, blocked, nonempty, "local rollout logs")
+}
+
+fn add_codex_tree(dir: str, today: std.time.Date, offset_s: i64, mut seen: Set<str>, mut counts: island.usage.Counts, mut saw: bool, mut blocked: bool, mut nonempty: bool) needs { std.sys.Fs } {
+    if !island.scan.dir_exists(dir) { return }
+    let plain = island.scan.collect_files(dir, ".jsonl", 0)
+    let packed = island.scan.collect_files(dir, ".jsonl.zst", 0)
+    let seen_plain: Set<str> = Set.new()
+    for path in plain {
+        seen_plain.insert(path.clone())
+        match island.scan.read_log(path) {
+            .Body(body) => {
+                if body.trim().is_empty() { continue }
+                nonempty = true
+                if island.usage.codex_has_usage(body) && island.usage.codex_has_usage_on(body, today, offset_s, true) {
+                    saw = true
+                    counts.add(island.usage.codex_jsonl(body, today, offset_s, mut seen))
+                } else if island.usage.codex_has_token_material(body) {
+                    blocked = true
+                }
+            }
+            .Gone => {
+                if island.scan.file_exists(path) { blocked = true }
+            }
+            .Unreadable => blocked = true
+        }
+    }
+    for path in packed {
+        let plain_path = path[0..path.len() - 4]
+        if seen_plain.contains(plain_path) { continue }
+        match island.scan.read_zst_log(path) {
+            .Body(text) => {
+                if text.trim().is_empty() { continue }
+                nonempty = true
+                if island.usage.codex_has_usage(text) && island.usage.codex_has_usage_on(text, today, offset_s, true) {
+                    saw = true
+                    counts.add(island.usage.codex_jsonl(text, today, offset_s, mut seen))
+                } else if island.usage.codex_has_token_material(text) {
+                    blocked = true
+                }
+            }
+            .Gone => {
+                if island.scan.file_exists(path) { blocked = true }
+            }
+            .Unreadable => blocked = true
+        }
+    }
+}

@@ -1,0 +1,67 @@
+namespace island.usage
+
+fn opencode_usage_day() -> std.time.Date {
+    std.time.parse_date("2026-04-08") catch { std.Malformed { .. } => std.time.civil_from_days(0) }
+}
+
+test "opencode v2 payload without role or type still counts tokens" {
+    let data = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/opencode-v2-message.json")? }
+    let counts = island.usage.opencode_message(data, 1775649660000, opencode_usage_day(), 0)
+    assert counts.events == 1
+    assert counts.input == 20
+    assert counts.output == 15
+    assert counts.cache_read == 40
+    assert counts.cache_write == 5
+    assert counts.total == 80
+    let typed = island.usage.opencode_row(data, 1775649660000, "assistant", opencode_usage_day(), 0)
+    assert typed.total == 80
+}
+
+test "opencode user rows and yesterday rows stay out of today" {
+    let user = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/opencode-user.json")? }
+    let old = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/opencode-yesterday.json")? }
+    let user_counts = island.usage.opencode_row(user, 1775649660000, "user", opencode_usage_day(), 0)
+    assert user_counts.events == 0
+    let old_counts = island.usage.opencode_message(old, 1775563260000, opencode_usage_day(), 0)
+    assert old_counts.events == 0
+    assert old_counts.total == 0
+}
+
+test "opencode malformed json is ignored" {
+    let counts = island.usage.opencode_message("{not json", 1775649660000, opencode_usage_day(), 0)
+    assert counts.events == 0
+    assert counts.total == 0
+    assert !island.usage.opencode_has_tokens("{not json", "assistant")
+}
+
+test "opencode string or empty tokens are not readable usage" {
+    let strings = "{\"role\":\"assistant\",\"tokens\":{\"input\":\"20\",\"output\":\"10\",\"total\":\"80\"}}"
+    assert !island.usage.opencode_has_tokens(strings, "assistant")
+    let empty = "{\"role\":\"assistant\",\"tokens\":{}}"
+    assert !island.usage.opencode_has_tokens(empty, "assistant")
+}
+
+test "opencode unknown token shape is not readable usage" {
+    let data = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/opencode-unknown.json")? }
+    assert !island.usage.opencode_has_tokens(data, "")
+    let counts = island.usage.opencode_message(data, 1775649660000, opencode_usage_day(), 0)
+    assert counts.total == 0
+}
+
+test "opencode local day boundary follows the zone offset" {
+    let data = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/opencode-message.json")? }
+    // 1775649660000 ms is 2026-04-08T12:01:00Z, which is still 2026-04-08 in UTC-8
+    // and 2026-04-09 in UTC+12.
+    let west = island.usage.opencode_message(data, 1775649660000, opencode_usage_day(), 0 - 8 * 3600)
+    assert west.total == 80
+    let east = island.usage.opencode_message(data, 1775649660000, opencode_usage_day(), 12 * 3600)
+    assert east.events == 0
+    assert east.total == 0
+}
+
+test "opencode float token fields still count" {
+    let data = "{\"role\":\"assistant\",\"tokens\":{\"input\":20.0,\"output\":10,\"reasoning\":5,\"cache\":{\"read\":40,\"write\":5}},\"time\":{\"created\":1775649660000}}"
+    let counts = island.usage.opencode_message(data, 1775649660000, opencode_usage_day(), 0)
+    assert counts.input == 20
+    assert counts.total == 80
+}

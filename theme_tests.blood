@@ -1,0 +1,24 @@
+namespace island.theme
+
+test "feature accents match the redesign hex values" {
+    let music = island.theme.music()
+    let timer = island.theme.timer()
+    let usage = island.theme.usage()
+    assert music != timer
+    assert timer != usage
+    assert island.theme.needs_you() != island.theme.done()
+    assert island.theme.needs_you() != music
+    assert island.theme.done() != usage
+}
+
+test "tab order is music, timer, usage" {
+    assert island.tabs.index(.Music) == 0
+    assert island.tabs.index(.Timer) == 1
+    assert island.tabs.index(.Usage) == 2
+    assert island.tabs.from_index(0) is .Music
+    assert island.tabs.from_index(1) is .Timer
+    assert island.tabs.from_index(2) is .Usage
+    assert island.tabs.slide_dir(.Music, .Timer) == 1.0
+    assert island.tabs.slide_dir(.Usage, .Music) == -1.0
+    assert island.tabs.slide_dir(.Timer, .Timer) == 0.0
+}

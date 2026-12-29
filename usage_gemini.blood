@@ -1,0 +1,208 @@
+namespace island.usage
+
+/// One Gemini CLI response that carried a tokens object.
+pub struct GeminiHit {
+    pub id: str
+    pub at: std.time.Timestamp
+    pub input: u64
+    pub output: u64
+    pub cache_read: u64
+    pub total: u64
+}
+
+/// Deduped Gemini hits. Later records with the same `id` replace earlier ones,
+/// matching Gemini CLI rewriting a message when tokens arrive.
+pub struct GeminiAcc {
+    pub hits: Map<str, island.usage.GeminiHit>
+    pub anon: Vec<island.usage.GeminiHit>
+}
+
+pub fn gemini_acc() -> island.usage.GeminiAcc {
+    island.usage.GeminiAcc { hits: Map.new(), anon: [] }
+}
+
+/// True when the text contains at least one Gemini message with readable tokens.
+pub fn gemini_has_usage(text: str) -> bool {
+    let acc = island.usage.gemini_acc()
+    island.usage.gemini_collect(text, mut acc)
+    acc.hits.len() > 0 || acc.anon.len() > 0
+}
+
+/// True when a Gemini message has a tokens object this parser cannot read.
+pub fn gemini_has_unreadable_tokens(text: str) -> bool {
+    for line in text.lines() {
+        let row = line.trim()
+        if row.is_empty() { continue }
+        if island.usage.gemini_line_unreadable_tokens(row) { return true }
+    }
+    island.usage.gemini_line_unreadable_tokens(text.trim())
+}
+
+priv fn gemini_tokens_readable(tok: std.json.Cursor) -> bool {
+    island.usage.json_has_number(tok, "input") || island.usage.json_has_number(tok, "output") || island.usage.json_has_number(tok, "cached") || island.usage.json_has_number(tok, "thoughts") || island.usage.json_has_number(tok, "tool") || island.usage.json_has_number(tok, "total")
+}
+
+priv fn gemini_line_unreadable_tokens(text: str) -> bool {
+    if !island.usage.gemini_complete_value(text) { return false }
+    let bytes = std.bytes.of_str(text)
+    let cur = std.json.Cursor.new(bytes)
+    let kind = cur.opt_str("type") catch { std.json.Bad { .. } => .None }
+    if !(kind is .Some(k) && k == "gemini") { return false }
+    let tokens = cur.opt_field("tokens") catch { std.json.Bad { .. } => .None }
+    let .Some(tok) = tokens else { return false }
+    let tk = tok.kind() catch { std.json.Bad { .. } => return true }
+    if !(tk is .Object) { return true }
+    !island.usage.gemini_tokens_readable(tok)
+}
+
+/// Gemini CLI session JSONL or a legacy JSON session object. Messages without
+/// a `tokens` object are skipped. Cached tokens sit inside `input`.
+pub fn gemini_session(text: str, today: std.time.Date, offset_s: i64) -> island.usage.Counts {
+    let acc = island.usage.gemini_acc()
+    island.usage.gemini_collect(text, mut acc)
+    island.usage.gemini_acc_counts(acc, today, offset_s)
+}
+
+pub fn gemini_collect(text: str, mut acc: island.usage.GeminiAcc) {
+    if island.usage.gemini_legacy_doc(text) {
+        island.usage.gemini_legacy(text, mut acc)
+        return
+    }
+    for line in text.lines() {
+        let row = line.trim()
+        if row.is_empty() { continue }
+        island.usage.gemini_record(row, mut acc)
+    }
+}
+
+pub fn gemini_acc_counts(acc: island.usage.GeminiAcc, today: std.time.Date, offset_s: i64) -> island.usage.Counts {
+    let out = island.usage.zero()
+    acc.hits.for_each { _id, h =>
+        island.usage.gemini_add_hit(h, today, offset_s, mut out)
+    }
+    for h in acc.anon {
+        island.usage.gemini_add_hit(h, today, offset_s, mut out)
+    }
+    out
+}
+
+priv fn gemini_add_hit(h: island.usage.GeminiHit, today: std.time.Date, offset_s: i64, mut out: island.usage.Counts) {
+    if !island.usage.on_day(h.at, today, offset_s) { return }
+    out.input += h.input
+    out.output += h.output
+    out.cache_read += h.cache_read
+    out.total += h.total
+    out.events += 1
+}
+
+/// A legacy session is one JSON object with a `messages` array. JSONL files can
+/// mention `"messages"` in `$set` checkpoints or chat text, so a substring is
+/// not enough.
+priv fn gemini_legacy_doc(text: str) -> bool {
+    let trimmed = text.trim()
+    if !trimmed.starts_with("{") { return false }
+    let bytes = std.bytes.of_str(trimmed)
+    let cur = std.json.Cursor.new(bytes)
+    let kind = cur.kind() catch { std.json.Bad { .. } => return false }
+    if !(kind is .Object) { return false }
+    let messages = cur.opt_field("messages") catch { std.json.Bad { .. } => return false }
+    let .Some(arr) = messages else { return false }
+    let ak = arr.kind() catch { std.json.Bad { .. } => return false }
+    if !(ak is .Array) { return false }
+    let walk = std.json.Cursor.new(bytes)
+    let skipped = try {
+        walk.skip_value()?
+        true
+    } catch {
+        std.json.Bad { .. } => false
+    }
+    skipped && walk.at_end()
+}
+
+priv fn gemini_legacy(text: str, mut acc: island.usage.GeminiAcc) {
+    let bytes = std.bytes.of_str(text.trim())
+    let cur = std.json.Cursor.new(bytes)
+    let messages = cur.opt_field("messages") catch { std.json.Bad { .. } => return }
+    let .Some(arr) = messages else { return }
+    island.usage.gemini_walk_messages(arr, mut acc)
+}
+
+priv fn gemini_complete_value(text: str) -> bool {
+    let bytes = std.bytes.of_str(text)
+    let walk = std.json.Cursor.new(bytes)
+    let skipped = try {
+        walk.skip_value()?
+        true
+    } catch {
+        std.json.Bad { .. } => false
+    }
+    skipped && walk.at_end()
+}
+
+priv fn gemini_record(text: str, mut acc: island.usage.GeminiAcc) {
+    if !island.usage.gemini_complete_value(text) { return }
+    let bytes = std.bytes.of_str(text)
+    let cur = std.json.Cursor.new(bytes)
+    let kind = cur.kind() catch { std.json.Bad { .. } => return }
+    if !(kind is .Object) { return }
+    island.usage.gemini_message_cur(cur, mut acc)
+    let set = cur.opt_field("$$set") catch { std.json.Bad { .. } => .None }
+    if set is .Some(s) {
+        let nested = s.opt_field("messages") catch { std.json.Bad { .. } => .None }
+        if nested is .Some(arr) {
+            island.usage.gemini_walk_messages(arr, mut acc)
+        }
+    }
+    let top = cur.opt_field("messages") catch { std.json.Bad { .. } => .None }
+    if top is .Some(arr) {
+        let typ = cur.opt_str("type") catch { std.json.Bad { .. } => .None }
+        if typ is .None {
+            island.usage.gemini_walk_messages(arr, mut acc)
+        }
+    }
+}
+
+priv fn gemini_walk_messages(arr: std.json.Cursor, mut acc: island.usage.GeminiAcc) {
+    let ak = arr.kind() catch { std.json.Bad { .. } => return }
+    if !(ak is .Array) { return }
+    let walk = arr
+    loop {
+        let next = walk.next_elem() catch { std.json.Bad { .. } => return }
+        let .Some(item) = next else { return }
+        island.usage.gemini_message_cur(item, mut acc)
+    }
+}
+
+priv fn gemini_message_cur(cur: std.json.Cursor, mut acc: island.usage.GeminiAcc) {
+    let kind = cur.opt_str("type") catch { std.json.Bad { .. } => return }
+    if !(kind is .Some(k) && k == "gemini") { return }
+    let tokens = cur.opt_field("tokens") catch { std.json.Bad { .. } => return }
+    let .Some(tok) = tokens else { return }
+    let tk = tok.kind() catch { std.json.Bad { .. } => return }
+    if !(tk is .Object) { return }
+    if !island.usage.gemini_tokens_readable(tok) { return }
+    let stamp = cur.opt_str("timestamp") catch { std.json.Bad { .. } => return }
+    let .Some(stamp_s) = stamp else { return }
+    let .Some(at) = island.usage.parse_stamp(stamp_s) else { return }
+    let input = island.usage.json_u64(tok, "input")
+    let output = island.usage.json_u64(tok, "output")
+    let cached = island.usage.json_u64(tok, "cached")
+    let thoughts = island.usage.json_u64(tok, "thoughts")
+    let tool = island.usage.json_u64(tok, "tool")
+    let stored = tok.opt_u64("total") catch { std.json.Bad { .. } => .None }
+    let total = if stored is .Some(n) { n } else { input + output + thoughts + tool }
+    let hit = island.usage.GeminiHit {
+        id: ""
+        at
+        input
+        output: output + thoughts
+        cache_read: cached
+        total
+    }
+    let id = cur.opt_str("id") catch { std.json.Bad { .. } => .None }
+    if id is .Some(v) && !v.is_empty() {
+        acc.hits.insert(v.clone(), island.usage.GeminiHit { id: v.clone(), ..hit })
+        return
+    }
+    acc.anon.push(hit)
+}

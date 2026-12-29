@@ -1,0 +1,64 @@
+namespace island.alertview
+
+test "drip progress 0 paints nothing" {
+    assert drip_hang(0.0) == 0.0
+    assert !shows_drip(true, 0.0, false)
+}
+
+test "drip raster is a solid centre with a soft edge" {
+    assert drip_hang(1.0) == 1.0
+    assert shows_drip(true, 1.0, false)
+    let size = island.alertview.raster_size(292.0)
+    let px = island.alertview.raster_drip(292.0, 1.0)
+    assert px.len() == size.0 * size.1 * 4
+    let cx = size.0 / 2
+    let neck_px = (island.alertview.HANG_NECK * island.alertview.DRIP_SCALE.to_f32()).to_u64()
+    let pill_hh = (island.alertview.HANG_PILL_H * 0.5 * island.alertview.DRIP_SCALE.to_f32()).to_u64()
+    let cy = neck_px + pill_hh
+    let at = (cy * size.0 + cx) * 4
+    assert px.byte(at + 3) > 200
+    assert px.byte(at) < 20
+    let glow_x = cx + (island.alertview.HANG_PILL_W * 0.5 * island.alertview.DRIP_SCALE.to_f32()).to_u64() + 8
+    if glow_x < size.0 {
+        let glow_at = (cy * size.0 + glow_x) * 4
+        assert px.byte(glow_at) > px.byte(glow_at + 1)
+        assert px.byte(glow_at + 3) > 20
+    }
+    // Glow must fade out before the bitmap edge, or the halo clips to a rectangle.
+    let edge = (cy * size.0 + 1) * 4
+    assert px.byte(edge + 3) == 0
+    let bottom = ((size.1 - 2) * size.0 + cx) * 4
+    assert px.byte(bottom + 3) == 0
+}
+
+test "reduce motion skips the drip even at full progress" {
+    assert !shows_drip(true, 1.0, true)
+    assert !shows_drip(true, 0.5, true)
+    assert !shows_drip(false, 1.0, false)
+    assert shows_drip(true, 1.0, false)
+}
+
+test "needs-you is red and done is green" {
+    let red = island.alertview.accent(true)
+    let green = island.alertview.accent(false)
+    assert red == island.theme.needs_you()
+    assert green == island.theme.done()
+    assert red == ui.Color.srgb(255u8, 69u8, 58u8, 1.0)
+    assert green == ui.Color.srgb(48u8, 209u8, 88u8, 1.0)
+    assert red != green
+    assert red != island.theme.music()
+}
+
+test "open alert headline names the tool and what happened" {
+    assert island.alertview.headline("Claude Code", true, false) == "Claude Code needs you"
+    assert island.alertview.headline("Claude Code", true, true) == "Claude Code needs input"
+    assert island.alertview.headline("Codex", false, false) == "Codex finished"
+}
+
+test "hanging alert subtitle uses the folder or the waiting line" {
+    assert island.alertview.subtitle("island-demo", false) == "island-demo"
+    assert island.alertview.subtitle("", false) == "Waiting for your reply in the terminal"
+    assert island.alertview.subtitle("", true) == "Waiting for your reply in the terminal"
+    assert island.alertview.HANG_PILL_W < island.layout.COLLAPSED_W
+    assert island.alertview.DRIP_H == island.layout.DRIP_SLACK
+}

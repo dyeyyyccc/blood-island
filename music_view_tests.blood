@@ -1,0 +1,74 @@
+namespace island.musicview
+
+test "closed pill is plain when nothing is active" {
+    let idle = island.music.idle(.NotRunning, "Music is not running")
+    let timer = island.timer.fresh()
+    assert island.musicview.collapsed_kind(idle, timer, .None) == "plain"
+    let stopped = island.music.idle(.Stopped, "Nothing playing")
+    assert island.musicview.collapsed_kind(stopped, timer, .None) == "plain"
+}
+
+test "closed pill prefers approval, then timer, then music" {
+    let playing = island.music.track(.Playing, "Synthetic Song", "Synthetic Artist")
+    let paused = island.music.track(.Paused, "Synthetic Song", "Synthetic Artist")
+    let timer = island.timer.fresh()
+    assert island.musicview.collapsed_kind(playing, timer, .None) == "playing"
+    assert island.musicview.collapsed_kind(paused, timer, .None) == "paused"
+    timer.start(1)
+    assert island.musicview.collapsed_kind(playing, timer, .None) == "timer"
+    let ev = island.alerts.Event { tool: "Claude Code", kind: .Approval, folder: "island", session: "s", key: "k" }
+    assert island.musicview.collapsed_kind(playing, timer, .Some(ev)) == "approval"
+}
+
+test "paused bars flatten and playing bars stay above the line" {
+    assert island.musicview.bar_height(0, 0, false) == 2.5
+    assert island.musicview.bar_height(3, 900000000, false) == 2.5
+    let h0 = island.musicview.bar_height(0, 0, true)
+    let h1 = island.musicview.bar_height(1, 250000000, true)
+    assert h0 >= 5.0
+    assert h1 >= 5.0
+    assert h0 <= 16.0
+    assert h1 <= 16.0
+}
+
+test "notch wings keep collapsed content off the camera" {
+    let screen = island.musicview.clearance_screen()
+    let w = island.layout.COLLAPSED_W
+    let notch = island.layout.notch_w(screen)
+    assert notch == island.layout.NOTCH_FALLBACK_W
+    let wings = island.layout.wing_centers(w, screen)
+    let left_w = island.musicview.wing_box(wings.0)
+    let right_w = island.musicview.wing_box(w - wings.1)
+    assert wings.0 + island.theme.ART_MINI * 0.5 < (w - notch) * 0.5
+    assert wings.1 - 11.0 > (w + notch) * 0.5
+    assert left_w <= (w - notch)
+    assert right_w <= (w - notch)
+}
+
+test "long titles and status copy stay readable" {
+    let long: str = ""
+    let i: u64 = 0
+    while i < 40 {
+        long.push("LongTitle-")
+        i += 1
+    }
+    let music = island.music.track(.Playing, long, "Synthetic Artist")
+    let fitted = island.musicview.fitted_title(music)
+    assert fitted.len() < long.len()
+    assert fitted.contains("…")
+    assert island.music.status_title(island.music.idle(.Stopped, "Nothing playing")) == "Nothing playing"
+    assert island.music.status_title(island.music.idle(.NotRunning, "Music is not running")) == "Music is closed"
+    assert island.music.status_title(island.music.idle(.NotInstalled, "Music is not installed")) == "Music is not installed"
+    assert island.music.status_title(island.music.idle(.Denied, "denied")) == "Permission needed"
+    let missing_art = island.music.track(.Playing, "Synthetic Song", "Synthetic Artist")
+    assert missing_art.artwork_path.is_empty()
+}
+
+test "progress stays empty when duration is unknown" {
+    let unknown = island.music.track(.Playing, "Synthetic Song", "Synthetic Artist")
+    assert island.music.progress_frac(unknown) == 0.0
+    assert island.music.remaining_ms(unknown) == 0
+    let known = island.music.parse_scan("playing\tSynthetic Song\tSynthetic Artist\t84000\t213000")
+    assert island.music.progress_frac(known) > 0.39
+    assert island.music.progress_frac(known) < 0.40
+}

@@ -1,0 +1,121 @@
+namespace island.scan
+
+/// 8 seconds. A hung Music query must not stall the child forever.
+pub fn music_osascript_timeout_ns() -> u64 { 8000000000 }
+
+/// Artwork is optional. Keep it shorter than the UI watchdog remainder.
+pub fn music_artwork_timeout_ns() -> u64 { 2000000000 }
+
+/// Ask Music only from a child process. Never launches Music.
+pub fn scan_music() -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if !island.scan.music_installed() { return "not_installed" }
+    if !island.scan.music_running() { return "not_running" }
+    let line = island.scan.run_osascript(island.music.scan_script(), "error:Music query failed")
+    island.scan.attach_artwork(line)
+}
+
+pub fn music_command(action: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if !island.scan.music_installed() { return "not_installed" }
+    if !island.scan.music_running() { return "not_running" }
+    let reply = island.scan.run_osascript(island.music.command_script(action), "error:Music command failed")
+    if reply == "denied" || reply == "not_running" || reply == "not_installed" || reply.starts_with("error:") { return reply }
+    if reply != "ok" {
+        return island.music.reply_from_osascript(reply, "", false, "error:Music command failed")
+    }
+    island.scan.scan_music()
+}
+
+fn music_installed() -> bool needs { std.sys.Fs } {
+    island.scan.dir_exists("/System/Applications/Music.app") || island.scan.dir_exists("/Applications/Music.app")
+}
+
+pub fn run_osascript_timeout(script: str, fallback: str, timeout_ns: u64) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/osascript")
+    std.sys.timeout(mut cmd, timeout_ns)
+    std.sys.arg(mut cmd, "-e")
+    std.sys.arg(mut cmd, script)
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return fallback.clone() }
+    island.music.reply_from_osascript(out.stdout, out.stderr, out.timed_out, fallback)
+}
+
+fn run_osascript(script: str, fallback: str) -> str needs { std.sys.Process } {
+    island.scan.run_osascript_timeout(script, fallback, island.scan.music_osascript_timeout_ns())
+}
+
+fn music_running() -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/pgrep")
+    std.sys.timeout(mut cmd, 2000000000)
+    std.sys.arg(mut cmd, "-x")
+    std.sys.arg(mut cmd, "Music")
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return false }
+    if out.timed_out { return false }
+    match out.status {
+        .Code { code } => code == 0
+        .Signal { number: _ } => false
+        .Unknown => false
+    }
+}
+
+/// Child argv is `--scan-music OUT` or `--music ACTION OUT`. Artwork sits beside OUT.
+pub fn artwork_dest_from_args(args: Vec<str>) -> str {
+    if args.len() >= 2 && args[0] == "--scan-music" {
+        return island.scan.artwork_beside(args[1])
+    }
+    if args.len() >= 3 && args[0] == "--music" {
+        return island.scan.artwork_beside(args[2])
+    }
+    ""
+}
+
+pub fn artwork_beside(out_path: str) -> str {
+    let parent = std.path.parent(out_path) catch { std.NotFound { .. } => return "" }
+    if parent.is_empty() { return "" }
+    std.path.join(parent, "artwork.bin")
+}
+
+fn attach_artwork(line: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let parsed = island.music.parse_scan(line)
+    if !(parsed.status is .Playing | .Paused) { return island.music.encode_scan(parsed) }
+    let dest = island.scan.artwork_dest_from_args(std.os.args())
+    if dest.is_empty() { return island.music.encode_scan(parsed) }
+    let wrote = island.scan.write_artwork(dest)
+    if wrote.is_empty() { return island.music.encode_scan(parsed) }
+    island.music.encode_scan(island.music.with_artwork(parsed, wrote))
+}
+
+fn write_artwork(dest: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    let removed = try {
+        std.sys.Fs.remove(dest)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = removed
+    let cmd = std.sys.command("/usr/bin/osascript")
+    std.sys.timeout(mut cmd, island.scan.music_artwork_timeout_ns())
+    std.sys.arg(mut cmd, "-e")
+    std.sys.arg(mut cmd, island.music.artwork_script(dest))
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return "" }
+    if out.timed_out { return "" }
+    if !island.scan.file_exists(dest) { return "" }
+    let bytes = std.sys.Fs.read(dest) catch { std.sys.IoError { .. } => return "" }
+    if !island.scan.looks_like_image(bytes) {
+        let _ = try {
+            std.sys.Fs.remove(dest)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        return ""
+    }
+    dest.clone()
+}
+
+pub fn looks_like_image(bytes: Vec<u8>) -> bool {
+    if bytes.len() >= 3 && bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255 { return true }
+    if bytes.len() >= 8 && bytes[0] == 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71 { return true }
+    if bytes.len() >= 4 && bytes[0] == 73 && bytes[1] == 73 && bytes[2] == 42 && bytes[3] == 0 { return true }
+    if bytes.len() >= 4 && bytes[0] == 77 && bytes[1] == 77 && bytes[2] == 0 && bytes[3] == 42 { return true }
+    if bytes.len() >= 6 && bytes[0] == 71 && bytes[1] == 73 && bytes[2] == 70 && bytes[3] == 56 { return true }
+    false
+}

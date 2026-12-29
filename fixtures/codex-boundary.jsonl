@@ -1,0 +1,2 @@
+{"timestamp":"2026-04-08T02:00:00.000Z","type":"token_usage_record","payload":{"response_id":"resp_boundary_early","usage":{"input_tokens":10,"cached_input_tokens":3,"output_tokens":1,"total_tokens":11}}}
+{"timestamp":"2026-04-08T16:00:00.000Z","type":"token_usage_record","payload":{"response_id":"resp_boundary_late","usage":{"input_tokens":7,"cached_input_tokens":1,"output_tokens":2,"total_tokens":9}}}

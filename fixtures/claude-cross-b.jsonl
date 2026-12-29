@@ -1,0 +1,2 @@
+{"type":"assistant","timestamp":"2026-04-08T17:00:01.000Z","uuid":"xb1","message":{"id":"msg_claude_cross","role":"assistant","usage":{"input_tokens":2,"output_tokens":9,"cache_creation_input_tokens":1,"cache_read_input_tokens":1}}}
+{"type":"assistant","timestamp":"2026-04-08T17:06:00.000Z","uuid":"xb2","message":{"id":"msg_claude_cross_b","role":"assistant","usage":{"input_tokens":1,"output_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":3}}}

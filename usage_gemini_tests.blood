@@ -1,0 +1,130 @@
+namespace island.usage
+
+fn gemini_test_day() -> std.time.Date {
+    std.time.parse_date("2026-04-08") catch { std.Malformed { .. } => std.time.civil_from_days(0) }
+}
+
+test "gemini rewrite keeps the last tokens for a repeated id" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/gemini-rewrite.jsonl")? }
+    let counts = island.usage.gemini_session(text, gemini_test_day(), 0)
+    assert counts.events == 2
+    assert counts.input == 28
+    assert counts.output == 7
+    assert counts.cache_read == 2
+    assert counts.total == 35
+}
+
+test "gemini string or empty tokens are not readable usage" {
+    let strings = "{\"id\":\"g-str\",\"timestamp\":\"2026-04-08T12:01:00.000Z\",\"type\":\"gemini\",\"tokens\":{\"input\":\"12\",\"output\":\"3\",\"cached\":\"1\",\"total\":\"15\"}}\n"
+    assert !island.usage.gemini_has_usage(strings)
+    assert island.usage.gemini_has_unreadable_tokens(strings)
+    let empty = "{\"id\":\"g-empty\",\"timestamp\":\"2026-04-08T12:01:00.000Z\",\"type\":\"gemini\",\"tokens\":{}}\n"
+    assert !island.usage.gemini_has_usage(empty)
+    assert island.usage.gemini_has_unreadable_tokens(empty)
+    let counts = island.usage.gemini_session(strings, gemini_test_day(), 0)
+    assert counts.events == 0
+    assert counts.total == 0
+}
+
+test "gemini skips null missing and non-object tokens" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/gemini-null-tokens.jsonl")? }
+    let counts = island.usage.gemini_session(text, gemini_test_day(), 0)
+    assert counts.events == 0
+    assert counts.total == 0
+    assert !island.usage.gemini_has_usage(text)
+}
+
+test "gemini malformed and half-written lines keep earlier usage" {
+    let bad = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/gemini-malformed.jsonl")? }
+    let counts = island.usage.gemini_session(bad, gemini_test_day(), 0)
+    assert counts.events == 2
+    assert counts.input == 18
+    assert counts.total == 23
+    let half = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/gemini-halfwritten.jsonl")? }
+    let kept = island.usage.gemini_session(half, gemini_test_day(), 0)
+    assert kept.events == 1
+    assert kept.total == 16
+}
+
+test "gemini local day uses the zone offset" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/gemini-boundary.jsonl")? }
+    let utc = island.usage.gemini_session(text, gemini_test_day(), 0)
+    assert utc.events == 2
+    assert utc.total == 89
+    let pacific = island.usage.gemini_session(text, gemini_test_day(), 0 - 25200)
+    assert pacific.events == 2
+    assert pacific.input == 39
+    assert pacific.total == 44
+}
+
+test "gemini jsonl with messages text and set checkpoint still counts" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/gemini-checkpoint.jsonl")? }
+    let counts = island.usage.gemini_session(text, gemini_test_day(), 0)
+    assert counts.events == 1
+    assert counts.input == 16
+    assert counts.output == 3
+    assert counts.cache_read == 4
+    assert counts.total == 19
+    assert island.usage.gemini_has_usage(text)
+}
+
+test "gemini set checkpoint alone still counts tokens" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/gemini-set-only.jsonl")? }
+    let counts = island.usage.gemini_session(text, gemini_test_day(), 0)
+    assert counts.events == 1
+    assert counts.input == 22
+    assert counts.output == 4
+    assert counts.cache_read == 5
+    assert counts.total == 27
+}
+
+test "gemini missing total sums input output thoughts and tool" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/gemini-no-total.jsonl")? }
+    let counts = island.usage.gemini_session(text, gemini_test_day(), 0)
+    assert counts.events == 2
+    assert counts.input == 15
+    assert counts.output == 4
+    assert counts.cache_read == 4
+    assert counts.total == 23
+}
+
+test "gemini stored total is used when present" {
+    let line = "{\"id\":\"g1\",\"timestamp\":\"2026-04-08T12:01:00.000Z\",\"type\":\"gemini\",\"tokens\":{\"input\":10,\"output\":2,\"cached\":3,\"thoughts\":1,\"tool\":4,\"total\":99}}"
+    let counts = island.usage.gemini_session(line, gemini_test_day(), 0)
+    assert counts.events == 1
+    assert counts.total == 99
+}
+
+test "gemini legacy duplicates missing tokens and other days" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/gemini-legacy-dup.json")? }
+    let counts = island.usage.gemini_session(text, gemini_test_day(), 0)
+    assert counts.events == 1
+    assert counts.input == 40
+    assert counts.total == 49
+}
+
+test "gemini unknown format has no usage" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/gemini-unknown.jsonl")? }
+    let counts = island.usage.gemini_session(text, gemini_test_day(), 0)
+    assert counts.events == 0
+    assert !island.usage.gemini_has_usage(text)
+}
+
+test "gemini empty text is zero" {
+    let counts = island.usage.gemini_session("", gemini_test_day(), 0)
+    assert counts.events == 0
+    assert counts.total == 0
+    assert !island.usage.gemini_has_usage("   ")
+}
+
+test "gemini collect dedupes the same id across files" {
+    let legacy = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/gemini-resume.json")? }
+    let jsonl = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/gemini-resume.jsonl")? }
+    let acc = island.usage.gemini_acc()
+    island.usage.gemini_collect(legacy, mut acc)
+    island.usage.gemini_collect(jsonl, mut acc)
+    let counts = island.usage.gemini_acc_counts(acc, gemini_test_day(), 0)
+    assert counts.events == 2
+    assert counts.input == 18
+    assert counts.total == 21
+}

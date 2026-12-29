@@ -1,0 +1,1282 @@
+namespace island
+
+@derive(Copy, Eq)
+pub enum Win { Island }
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Tick
+    Hover
+    Leave
+    Start
+    Pause
+    Reset
+    PlayPause
+    Next
+    Prev
+    Quit
+    Mute
+    Dismiss
+    TabMusic
+    TabTimer
+    TabUsage
+    Preset15
+    Preset25
+    Preset50
+    Settings
+}
+
+pub struct State {
+    screen: island.layout.Screen
+    spring: island.anim.Spring
+    want_open: bool
+    reduce_motion: bool
+    fade: f32
+    fade_from_open: bool
+    timer: island.timer.Timer
+    music: island.music.NowPlaying
+    usage: Option<island.usage.Report>
+    usage_note: str
+    demo_open: bool
+    demo_sample: bool
+    demo_alert: str
+    work_dir: str
+    usage_busy: bool
+    music_busy: bool
+    last_usage_ms: u64
+    last_music_ms: u64
+    last_step_ns: u64
+    last_wall_ms: i64
+    last_mono_ms: u64
+    music_started_ms: u64
+    usage_started_ms: u64
+    state_path: str
+    saved_remaining_ms: u64
+    saved_phase: island.timer.Phase
+    placed: bool
+    pending_music: str
+    last_reduce_ms: u64
+    home: str
+    alerts_muted: bool
+    alert_until_ms: u64
+    alert_line: str
+    approval: Option<island.alerts.Event>
+    seen_alerts: Set<str>
+    hover_held: bool
+    last_hover_ms: u64
+    tab: island.tabs.Tab
+    tab_from: island.tabs.Tab
+    tab_t: f32
+    settings_open: bool
+    drip_progress: f32
+    drip_melting: bool
+    music_art: ui.ImageId
+    music_art_mini: ui.ImageId
+    music_art_path: str
+    drip_art: ui.ImageId
+    drip_key: str
+    alert_tool: str
+    alert_folder: str
+    alert_input: bool
+}
+
+fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
+    let pill_h = pill_h(s)
+    let pill_w = pill_w(s)
+    let settled = !animating(s)
+    let place = island.layout.window_place(s.screen, expand_of(s), pill_w, pill_h, settled)
+    // The hanging glow needs room past the pill. Widen only while the drip is out.
+    let drip_wide = !s.reduce_motion && s.drip_progress > 0.0 && pill_w + 2.0 * island.alertview.GLOW_PAD > place.window_w
+    let window_w = if drip_wide { pill_w + 2.0 * island.alertview.GLOW_PAD } else { place.window_w }
+    let origin_x = if drip_wide { place.origin_x - (window_w - place.window_w) * 0.5 } else { place.origin_x }
+    sh.window_with(.Island, "Island", ui.app.WindowSpec {
+        kind: .OverlayHud {
+            size: ui.Size.new(window_w, place.window_h)
+            origin: .Some(ui.app.Point.new(origin_x, place.origin_y))
+        }
+        motion: if s.reduce_motion { .Reduced } else { .Full }
+    })
+    let animating = animating(s)
+    if animating { sh.frame() }
+    sh.every("tick", std.time.millis(tick_interval_ms(s)), .Tick)
+    sh.on_quit(.Quit)
+}
+
+fn draw(_id: Win, s: State, mut v: ui.View<Msg>) {
+    let expand = expand_of(s)
+    let pill_w = pill_w(s)
+    let pill_h = pill_h(s)
+    let collapsed_h = island.layout.collapsed_pill_h(s.screen)
+    let wings = island.layout.wing_centers(pill_w, s.screen)
+    let _ = wings
+    let radius = island.layout.pill_radius(pill_w, pill_h, collapsed_h)
+    let radii = island.layout.island_radii(radius)
+    let collapsed_a = if s.reduce_motion {
+        island.anim.reduced_opacity(s.want_open, s.fade, false)
+    } else {
+        island.anim.collapsed_opacity(expand)
+    }
+    let expanded_a = if s.reduce_motion {
+        island.anim.reduced_opacity(s.want_open, s.fade, true)
+    } else {
+        island.anim.expanded_opacity(expand)
+    }
+    v.col("stage", ui.Box {
+        w: .Fill
+        h: .Fill
+        align: .Center
+        justify: .Start
+    }) { mut v =>
+        let pad_y = 6.0 + 6.0 * island.layout.clamp01(expand)
+        let pad_x = 16.0 * island.layout.clamp01((expand - 0.12) / 0.50)
+        v.stack("pill", ui.Box {
+            w: .Fixed { pt: pill_w }
+            h: .Fixed { pt: pill_h }
+            align: .Center
+            justify: .Center
+            pad: ui.Insets.xy(pad_x, pad_y)
+            style: v.style(ui.Style {
+                bg: .Some(island.theme.island())
+                radius
+                radii: .Some(radii)
+                clip_children: true
+                overlay: true
+            })
+        }) { mut v =>
+            let hanging = alert_hanging(s) && island.motionpref.allows_drip(s.reduce_motion)
+            // Keep the open page while it is still fading. The closed wings
+            // draw after it, so they stay visible on top as they return.
+            if expanded_a > 0.0 && collapsed_a < 0.28 {
+                draw_expanded(s, mut v, expanded_a, collapsed_a, pill_w, pill_h)
+            }
+            // Draw the closed wings after the open page. The open column is
+            // stacked above earlier children, so wings drawn first disappear
+            // until the open page has fully faded.
+            if (hanging || collapsed_a > 0.0) && collapsed_a > 0.0 {
+                v.col("closed-pin", ui.Box {
+                    w: .Fill
+                    h: .Fill
+                    align: .Center
+                    justify: .Start
+                }) { mut v =>
+                    v.col("closed-strip", ui.Box {
+                        w: .Fill
+                        h: .Fixed { pt: collapsed_h }
+                        align: .Center
+                        justify: if pill_h > collapsed_h + 1.0 { .Start } else { .Center }
+                    }) { mut v =>
+                        draw_collapsed(s, mut v, collapsed_a)
+                    }
+                }
+            }
+        }
+        // on_input attaches to the node that just closed. Calling it before a
+        // child closes is a no-op, so hover has to be registered here.
+        v.on_input { move ev =>
+            match ev.kind {
+                .Move => if ev.x < 0.0 || ev.y < 0.0 { .Send(.Leave) } else { .Send(.Hover) }
+                .Leave => .Send(.Leave)
+                _ => .Pass
+            }
+        }
+        v.on_right_click(.Settings)
+        // The hanging card belongs on the closed pill. Hide it before the
+        // takeover title is readable, so the two alerts never share a frame.
+        if island.motionpref.allows_drip(s.reduce_motion) && s.drip_progress > 0.02 && !s.want_open {
+            island.alertview.draw_hanging(
+                s.alert_tool,
+                s.alert_folder,
+                needs_you_alert(s),
+                s.alert_input,
+                needs_you_alert(s),
+                s.drip_progress,
+                s.reduce_motion,
+                pill_w,
+                s.drip_art,
+                mut v,
+                1.0
+            )
+        }
+    }
+}
+
+fn finish_tool(s: State) -> str {
+    if needs_you_alert(s) { return "" }
+    if s.alert_line.is_empty() { return "" }
+    s.alert_tool.clone()
+}
+
+fn draw_collapsed(s: State, mut v: ui.View<Msg>, opacity: f32) {
+    let done = finish_tool(s)
+    if !s.placed {
+        island.musicview.draw_collapsed(s.music, s.timer, s.approval, mut v, opacity)
+        return
+    }
+    island.musicview.draw_collapsed_placed(
+        s.music,
+        s.timer,
+        s.approval,
+        mut v,
+        opacity,
+        pill_w(s),
+        s.screen,
+        s.music_art_mini,
+        s.reduce_motion,
+        done
+    )
+}
+
+fn draw_expanded(s: State, mut v: ui.View<Msg>, opacity: f32, collapsed_a: f32, pill_w: f32, pill_h: f32) {
+    // Follow the live pill width so the open page stays inside the growing
+    // shape. At rest the pill is EXPANDED_W and the inner width matches the
+    // old fixed layout.
+    let closed = island.layout.collapsed_w(s.screen)
+    let span = island.layout.EXPANDED_W - closed
+    let expand = if span > 1.0 { island.layout.clamp01((pill_w - closed) / span) } else { 1.0 }
+    let pad_x = 16.0 * island.layout.clamp01((expand - 0.12) / 0.50)
+    let live_inner = pill_w - 2.0 * pad_x
+    let open_inner = island.layout.EXPANDED_W - 32.0
+    let inner_w = if live_inner < open_inner { live_inner } else { open_inner }
+    let inner_w = if inner_w < 160.0 { 160.0 } else { inner_w }
+    let settled = pill_h >= island.layout.EXPANDED_H - 1.0 && inner_w >= open_inner - 0.5
+    let timer_controls = settled
+    let compact = !settled
+    // Art grows with the pill. Title, progress, and transport wait until each
+    // one fits, so a short morph frame cannot cut a line or a control.
+    let art_room = pill_h - 108.0
+    let art_size = if art_room > island.theme.ART { island.theme.ART } else if art_room < 56.0 { 56.0 } else { art_room }
+    let show_transport = pill_h >= island.layout.EXPANDED_H - 8.0
+    let show_timer_body = pill_h >= 220.0
+    let show_music_body = pill_h >= 168.0
+    let usage_head = inner_w >= 368.0
+    let usage_rows = if pill_h >= 258.0 { 5 } else if pill_h >= 216.0 { 2 } else if pill_h >= 176.0 { 1 } else { 0 }
+    let title_room = pill_h - 78.0
+    let title_max = if title_room >= 96.0 { 96.0 } else if title_room >= 84.0 { 84.0 } else if title_room >= 56.0 { 56.0 } else { 28.0 }
+    // A three-line title fits before the artist line does. Hold the artist
+    // until the growing pill can show it without cutting the last line.
+    let show_artist = pill_h >= 200.0
+    let show_progress = settled
+    let from_ix = island.tabs.index(s.tab_from).to_f32()
+    let to_ix = island.tabs.index(s.tab).to_f32()
+    let highlight = if s.reduce_motion { to_ix } else { island.anim.tab_mix(from_ix, to_ix, s.tab_t) }
+    // Tabs, Demo, and the gear share the strip with the closed wings.
+    // Hold them until those wings have left.
+    // A faded row still takes height and pushes the page into the pill edge.
+    let wing_hide = island.layout.clamp01(collapsed_a / 0.16)
+    let chrome_a = opacity * (1.0 - wing_hide)
+    v.col("open", ui.Box { w: .Fixed { pt: inner_w }, h: .Fill, gap: 10.0, align: .Start, pad: ui.Insets.xy(4.0, 4.0) }) { mut v =>
+        if chrome_a > 0.01 {
+            v.row("top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                island.chrome.draw_tabs(mut v, s.tab, highlight, chrome_a)
+                v.row("top-end", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    if s.demo_sample {
+                        v.text("demo-label", "Demo", v.style(ui.Style {
+                            color: .Some(island.theme.mute())
+                            font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+                            opacity: chrome_a
+                        }))
+                    }
+                    island.settings.draw_menu(island.settings.Menu { open: s.settings_open, muted: s.alerts_muted }, mut v, chrome_a)
+                }
+            }
+        }
+        island.settings.draw_actions(island.settings.Menu { open: s.settings_open, muted: s.alerts_muted }, mut v, opacity)
+        let hint = island.settings.closed_hint()
+        if !hint.is_empty() {
+            v.text("closed-hint", hint, v.style(ui.Style {
+                color: .Some(island.theme.mute())
+                font: island.theme.caption_font()
+                opacity
+            }))
+        }
+        let dir = island.tabs.slide_dir(s.tab_from, s.tab)
+        let page_t = if s.reduce_motion { 1.0 } else { island.anim.snappy(s.tab_t * island.anim.TAB_SLIDE_SECS, island.anim.TAB_SLIDE_SECS) }
+        v.stack("tab-pages", ui.Box {
+            w: .Fill
+            h: .Fill
+            style: v.style(ui.Style { clip_children: true })
+        }) { mut v =>
+            if island.motionpref.allows_slides(s.reduce_motion) && s.tab_t < 1.0 && dir != 0.0 {
+                let out_x = island.anim.tab_slide(page_t, dir, island.anim.CONTENT_SLIDE, true)
+                let in_x = island.anim.tab_slide(page_t, dir, island.anim.CONTENT_SLIDE, false)
+                let out_a = opacity * island.anim.tab_opacity(page_t, true)
+                let in_a = opacity * island.anim.tab_opacity(page_t, false)
+                if out_a > 0.01 {
+                    draw_tab_page(s, s.tab_from, mut v, out_a, out_x, 0, timer_controls, compact, art_size, show_transport, show_timer_body, show_music_body, title_max, show_progress, show_artist, pill_h, usage_head, usage_rows)
+                }
+                if in_a > 0.01 {
+                    draw_tab_page(s, s.tab, mut v, in_a, in_x, 1, timer_controls, compact, art_size, show_transport, show_timer_body, show_music_body, title_max, show_progress, show_artist, pill_h, usage_head, usage_rows)
+                }
+            } else {
+                draw_tab_page(s, s.tab, mut v, opacity, 0.0, 0, timer_controls, compact, art_size, show_transport, show_timer_body, show_music_body, title_max, show_progress, show_artist, pill_h, usage_head, usage_rows)
+            }
+        }
+    }
+}
+
+fn draw_tab_page(s: State, tab: island.tabs.Tab, mut v: ui.View<Msg>, opacity: f32, offset: f32, slot: u64, timer_controls: bool, compact: bool, art_size: f32, show_transport: bool, show_timer_body: bool, show_music_body: bool, title_max: f32, show_progress: bool, show_artist: bool, pill_h: f32, usage_head: bool, usage_rows: u64) {
+    let lead = if offset > 0.0 { offset } else { 0.0 }
+    let trail = if offset < 0.0 { -offset } else { 0.0 }
+    v.row_ix(slot, ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+        if lead > 0.0 { v.spacer("tab-page-lead", .Fixed { pt: lead }, .Fill) }
+        if !s.alert_line.is_empty() {
+            let approval = needs_you_alert(s) || s.alert_input
+            island.alertview.draw_takeover_fit(s.alert_tool, s.alert_folder, approval, s.alert_input, mut v, opacity, compact, pill_h)
+        } else {
+            match tab {
+                .Music => if show_music_body {
+                    island.musicview.draw_placed_fit(s.music, mut v, opacity, s.music_art, art_size, show_transport, compact, title_max, show_progress, show_artist)
+                } else if pill_h >= 112.0 {
+                    island.musicview.draw_compact(s.music, mut v, opacity, s.music_art)
+                }
+                .Timer => if show_timer_body {
+                    island.timerview.draw_live_fit(s.timer, mut v, opacity, s.reduce_motion, timer_controls)
+                } else if pill_h >= 96.0 {
+                    island.timerview.draw_compact(s.timer, mut v, opacity)
+                }
+                .Usage => if !compact && usage_head {
+                    island.usageview.draw_fit(s.usage, s.usage_note, mut v, opacity, compact, usage_head, usage_rows)
+                } else if pill_h >= 80.0 {
+                    island.usageview.draw_compact(mut v, opacity)
+                }
+            }
+        }
+        if trail > 0.0 { v.spacer("tab-page-trail", .Fixed { pt: trail }, .Fill) }
+    }
+}
+
+fn needs_you_alert(s: State) -> bool {
+    s.approval is .Some(_)
+}
+
+fn music_controls_live(s: State) -> bool {
+    if s.demo_sample { return false }
+    s.music.status is .Playing | .Paused
+}
+
+fn alert_hanging(s: State) -> bool {
+    needs_you_alert(s) && (s.alert_until_ms > 0 || s.approval is .Some(_))
+}
+
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
+    match msg {
+        .Tick => {}
+        .Hover => {
+            s.hover_held = true
+            s.last_hover_ms = now_ms()
+            if !s.demo_open { s.want_open = true }
+        }
+        .Leave => {
+            s.hover_held = false
+            s.settings_open = false
+            if !s.demo_open && s.alert_until_ms == 0 { s.want_open = false }
+        }
+        .Start => s.timer.start(now_ms())
+        .Pause => s.timer.pause(now_ms())
+        .Reset => s.timer.reset()
+        .PlayPause => if music_controls_live(s) { s.pending_music = "playpause" }
+        .Next => if music_controls_live(s) { s.pending_music = "next" }
+        .Prev => if music_controls_live(s) { s.pending_music = "previous" }
+        .Quit => cmds.quit()
+        .Mute => {
+            s.alerts_muted = !s.alerts_muted
+            let _ = island.alerts.set_muted(s.home, s.alerts_muted)
+            if s.alerts_muted {
+                s.alert_until_ms = 0
+                s.alert_line = ""
+                s.approval = .None
+                if !s.hover_held && !s.demo_open { s.want_open = false }
+            }
+        }
+        .Dismiss => {
+            // Clear the takeover so the page that was open before the alert returns.
+            s.approval = .None
+            s.alert_until_ms = 0
+            s.alert_line = ""
+            s.alert_tool = ""
+            s.alert_folder = ""
+            s.alert_input = false
+            if !s.hover_held && !s.demo_open { s.want_open = false }
+        }
+        .TabMusic => switch_tab(mut s, island.tabs.from_index(0))
+        .TabTimer => switch_tab(mut s, island.tabs.from_index(1))
+        .TabUsage => switch_tab(mut s, island.tabs.from_index(2))
+        .Preset15 => apply_preset(mut s, 15)
+        .Preset25 => apply_preset(mut s, 25)
+        .Preset50 => apply_preset(mut s, 50)
+        .Settings => s.settings_open = !s.settings_open
+    }
+}
+
+fn switch_tab(mut s: State, tab: island.tabs.Tab) {
+    if s.tab == tab { return }
+    if s.reduce_motion {
+        s.tab_from = s.tab
+        s.tab = tab
+        s.tab_t = 1.0
+        return
+    }
+    // A click back to the page we are leaving reverses from the live slide
+    // instead of jumping the outgoing page back to the start.
+    if s.tab_t < 1.0 && tab == s.tab_from {
+        let dest = s.tab_from
+        s.tab_from = s.tab
+        s.tab = dest
+        s.tab_t = 1.0 - s.tab_t
+        return
+    }
+    s.tab_from = s.tab
+    s.tab = tab
+    s.tab_t = 0.0
+}
+
+fn apply_preset(mut s: State, mins: u64) {
+    if s.timer.phase is .Running { return }
+    s.timer = island.timer.with_duration(mins * 60)
+}
+
+fn expand_of(s: State) -> f32 {
+    if s.reduce_motion {
+        if s.want_open { 1.0 } else { 0.0 }
+    } else {
+        s.spring.value
+    }
+}
+
+fn pill_w(s: State) -> f32 {
+    let t = island.layout.clamp01(expand_of(s))
+    // Keep a little of the spring overshoot so the bounce is visible.
+    let live = if s.reduce_motion { t } else { s.spring.value }
+    let u = if live < 0.0 { 0.0 } else { live }
+    let closed = island.layout.collapsed_w(s.screen)
+    closed + (island.layout.EXPANDED_W - closed) * u
+}
+
+fn pill_h(s: State) -> f32 {
+    let h0 = island.layout.collapsed_pill_h(s.screen)
+    let live = if s.reduce_motion { if s.want_open { 1.0 } else { 0.0 } } else { s.spring.value }
+    let u = if live < 0.0 { 0.0 } else { live }
+    h0 + (island.layout.EXPANDED_H - h0) * u
+}
+
+fn animating(s: State) -> bool {
+    if s.reduce_motion { return s.fade < 1.0 }
+    if !s.spring.settled() || s.tab_t < 1.0 { return true }
+    if s.drip_progress > 0.0 && s.drip_progress < 1.0 { return true }
+    if s.drip_melting { return true }
+    !s.reduce_motion && s.music.status is .Playing && !s.want_open
+}
+
+fn now_ms() -> u64 { std.perf.now_ns() / 1000000 }
+
+const INSTANCE_LOCK_PATH: str = "/tmp/island-instance"
+const MUSIC_WATCHDOG_MS: u64 = 12000
+const USAGE_WATCHDOG_MS: u64 = 45000
+const IDLE_TICK_MS: i64 = 1000
+const ALERT_POLL_MS: i64 = 250
+const TIMER_TICK_MS: i64 = 250
+const ANIM_TICK_MS: i64 = 16
+
+fn tick_interval_ms(s: State) -> i64 {
+    if animating(s) { ANIM_TICK_MS }
+    else if s.timer.phase is .Running || s.alert_until_ms > 0 || s.approval is .Some(_) || s.music.status is .Playing { TIMER_TICK_MS }
+    else { ALERT_POLL_MS }
+}
+
+fn watchdog_due(now_ms: u64, started_ms: u64, limit_ms: u64) -> bool {
+    started_ms > 0 && now_ms >= started_ms && now_ms - started_ms > limit_ms
+}
+
+fn work_dir_for(pid: u32) -> str {
+    let work: str = "/tmp/island-"
+    std.text.push_u64(mut work, pid.to_u64())
+    work
+}
+
+fn timer_state_path(home: str) -> str {
+    std.path.join(std.path.join(home, "Library/Application Support/Island"), "timer.state")
+}
+
+fn child_mode(args: Vec<str>) -> bool {
+    args.len() > 0 && args[0].starts_with("--") && !ui_flag(args[0])
+}
+
+fn acquire_instance_lock(path: str) -> Option<std.os.Fd> needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.ReadWriteCreateNoFollow) catch { std.sys.IoError { .. } => return .None }
+    let ok = try {
+        std.sys.Fs.lock(fd, std.os.FlockMode.ExclusiveNonBlocking)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !ok {
+        std.sys.Fs.close_quiet(move fd)
+        return .None
+    }
+    .Some(fd)
+}
+
+fn release_instance_lock(move fd: std.os.Fd) needs { std.sys.Fs, std.sys.Stdio } {
+    let unlocked = try {
+        std.sys.Fs.lock(fd, std.os.FlockMode.Unlock)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !unlocked { std.sys.Stdio.eprintln("Island could not unlock its instance lock") }
+    std.sys.Fs.close_quiet(move fd)
+}
+
+fn open_quit_signals() -> Option<std.sys.SignalWatcher> needs { std.sys.Signals } {
+    let opened = try {
+        .Some(std.sys.Signals.open([std.sys.Signal.Term, std.sys.Signal.Int, std.sys.Signal.Hup])?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    opened
+}
+
+fn saw_quit_signal(w: std.sys.SignalWatcher) -> bool needs { std.sys.Signals } {
+    let got = std.sys.Signals.try_recv(w) catch { std.sys.IoError { .. } => .None }
+    got is .Some(_)
+}
+
+fn quit_signal_pending(signals: Option<std.sys.SignalWatcher>) -> bool needs { std.sys.Signals } {
+    match signals {
+        .Some(w) => saw_quit_signal(w)
+        .None => false
+    }
+}
+
+fn close_quit_signals(move signals: Option<std.sys.SignalWatcher>) needs { std.sys.Signals, std.sys.Stdio } {
+    match move signals {
+        .Some(w) => {
+            let closed = try {
+                std.sys.SignalWatcher.close(move w)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+            if !closed { std.sys.Stdio.eprintln("Island could not close its quit signals") }
+        }
+        .None => {}
+    }
+}
+
+fn poll_job(move job: Option<std.sys.IoChild>) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    match move job {
+        .None => .None
+        .Some(child) => {
+            let done = child.try_wait() catch { std.sys.IoError { .. } => .None }
+            if done is .Some(_) {
+                let closed = try {
+                    let _ = std.sys.IoChild.close_exit(move child)?
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false
+                }
+                let _ = closed
+                .None
+            } else {
+                .Some(child)
+            }
+        }
+    }
+}
+
+fn abort_job(move job: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    match move job {
+        .Some(child) => std.sys.IoChild.abort(move child)
+        .None => {}
+    }
+}
+
+fn poll_alerts(mut s: State) needs { std.sys.Fs } {
+    let now = now_ms()
+    let hovering = s.last_hover_ms > 0 && now >= s.last_hover_ms && now - s.last_hover_ms < 400
+    if s.alert_until_ms > 0 && now >= s.alert_until_ms {
+        s.alert_until_ms = 0
+        if !hovering && !s.demo_open { s.want_open = false }
+        if s.approval is .None {
+            s.alert_line = ""
+            s.alert_tool = ""
+            s.alert_folder = ""
+            s.alert_input = false
+        }
+    }
+    let events = island.alerts.take_events(s.home)
+    if s.alerts_muted { return }
+    for ev in events {
+        if s.seen_alerts.contains(ev.key) { continue }
+        s.seen_alerts.insert(ev.key.clone())
+        if ev.kind is .Ended || ev.kind is .Done {
+            match s.approval {
+                .Some(pending) => {
+                    if pending.session == ev.session && pending.tool == ev.tool {
+                        s.approval = .None
+                    }
+                }
+                .None => {}
+            }
+        }
+        if ev.kind is .Ended { continue }
+        s.alert_line = island.alerts.detail_line(ev)
+        s.alert_tool = ev.tool.clone()
+        s.alert_folder = ev.folder.clone()
+        s.alert_input = ev.kind is .Input
+        if ev.kind is .Approval || ev.kind is .Input {
+            s.approval = .Some(island.alerts.Event {
+                tool: ev.tool.clone()
+                kind: ev.kind
+                folder: ev.folder.clone()
+                session: ev.session.clone()
+                key: ev.key.clone()
+            })
+        }
+        if !s.demo_open { s.want_open = false }
+        if !hovering {
+            s.alert_until_ms = now + island.alerts.ALERT_HOLD_MS
+        }
+    }
+}
+
+fn run_alert(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    if args.len() < 2 { return 0 }
+    let tool = args[1]
+    let payload = std.sys.Stdio.read_all_bytes(island.alerts.MAX_HOOK_BYTES) catch { std.sys.IoError { .. } => return 0 }
+    let text = payload.to_str() catch { std.Malformed { .. } => return 0 }
+    let home = std.sys.Env.var_non_empty("HOME") ?? "/tmp"
+    let _ = island.alerts.deliver(home, INSTANCE_LOCK_PATH, tool, text)
+    // Codex Stop treats plain text as invalid. Empty JSON decides nothing.
+    let wrote = try {
+        std.sys.Stdio.write_out("{}\n")?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = wrote
+    0
+}
+
+fn run_alerts_setup(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? "/tmp"
+    let cwd = island_cwd()
+    let bin = std.path.join(cwd, "island")
+    let yes = args.len() > 1 && args[1] == "--yes"
+    if args[0] == "--alerts-plan" || !yes {
+        std.sys.Stdio.write_out(island.alerts.plan_text(bin, home)) catch { std.sys.IoError { .. } => return 1 }
+        if args[0] != "--alerts-plan" {
+            std.sys.Stdio.write_out("Re-run with --yes to apply. Existing hooks are kept, and each file is backed up first.\n") catch { std.sys.IoError { .. } => return 1 }
+        }
+        return 0
+    }
+    if args[0] == "--alerts-remove" {
+        if island.alerts.remove(home) {
+            std.sys.Stdio.write_out("Island alert hooks removed. Other hooks were left in place.\n") catch { std.sys.IoError { .. } => return 1 }
+            return 0
+        }
+        std.sys.Stdio.eprintln("Island could not remove its alert hooks")
+        return 1
+    }
+    if island.alerts.setup(bin, home) {
+        std.sys.Stdio.write_out("Island alert hooks installed. Codex users still need to trust them with /hooks.\n") catch { std.sys.IoError { .. } => return 1 }
+        return 0
+    }
+    std.sys.Stdio.eprintln("Island could not install its alert hooks")
+    1
+}
+
+fn island_cwd() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/pwd")
+    let text = try {
+        let out = std.sys.Process.run(cmd)?
+        out.stdout.trim()
+    } catch {
+        std.sys.IoError { .. } => "."
+        std.sys.Nonzero { .. } => "."
+    }
+    if text.is_empty() { "." } else { text }
+}
+
+fn fresh_state(demo_open: bool, work_dir: str, state_path: str, timer: island.timer.Timer) -> State {
+    fresh_state_demo(demo_open, false, "", work_dir, state_path, timer)
+}
+
+fn fresh_state_demo(demo_open: bool, demo_sample: bool, demo_alert: str, work_dir: str, state_path: str, timer: island.timer.Timer) -> State {
+    State {
+        screen: island.layout.fallback_screen()
+        spring: island.anim.spring(if demo_open || demo_sample { 1.0 } else { 0.0 })
+        want_open: demo_open || demo_sample
+        reduce_motion: false
+        fade: 1.0
+        fade_from_open: demo_open || demo_sample
+        timer
+        music: island.music.idle(.NotRunning, "Music is not running")
+        usage: .None
+        usage_note: "Reading local usage…"
+        demo_open
+        demo_sample
+        demo_alert: demo_alert.clone()
+        work_dir: work_dir.clone()
+        usage_busy: false
+        music_busy: false
+        last_usage_ms: 0
+        last_music_ms: 0
+        last_step_ns: 0
+        last_wall_ms: 0
+        last_mono_ms: 0
+        music_started_ms: 0
+        usage_started_ms: 0
+        state_path: state_path.clone()
+        saved_remaining_ms: timer.remaining_ms
+        saved_phase: timer.phase
+        placed: false
+        pending_music: ""
+        last_reduce_ms: 0
+        home: "/tmp"
+        alerts_muted: false
+        alert_until_ms: 0
+        alert_line: ""
+        approval: .None
+        seen_alerts: Set.new()
+        hover_held: demo_open || demo_sample
+        last_hover_ms: 0
+        tab: if timer.shows_in_pill() { .Timer } else { .Music }
+        tab_from: .Music
+        tab_t: 1.0
+        settings_open: false
+        drip_progress: 0.0
+        drip_melting: false
+        music_art: ui.ImageId.none()
+        music_art_mini: ui.ImageId.none()
+        music_art_path: ""
+        drip_art: ui.ImageId.none()
+        drip_key: ""
+        alert_tool: ""
+        alert_folder: ""
+        alert_input: false
+    }
+}
+
+fn step_motion(mut s: State) needs { std.sys.Clock, std.sys.Fs } {
+    let now = std.perf.now_ns()
+    let dt = if s.last_step_ns == 0 { 0.016 } else { (now - s.last_step_ns).to_f32() / 1000000000.0 }
+    s.last_step_ns = now
+    let capped = if dt > 0.05 { 0.05 } else { dt }
+    if s.reduce_motion {
+        let dest_open = s.want_open
+        if dest_open != s.fade_from_open {
+            if s.fade >= 1.0 {
+                s.fade = 0.0
+            } else {
+                s.fade = 1.0 - s.fade
+            }
+            s.fade_from_open = dest_open
+        }
+        if s.fade < 1.0 {
+            s.fade = island.anim.fade_step(s.fade, capped)
+        }
+        s.spring.snap(if dest_open { 1.0 } else { 0.0 })
+        s.tab_t = 1.0
+    } else {
+        s.spring.set_target(if s.want_open { 1.0 } else { 0.0 })
+        s.spring.step(capped, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+        if s.tab_t < 1.0 {
+            s.tab_t = s.tab_t + capped / island.anim.TAB_SLIDE_SECS
+            if s.tab_t > 1.0 { s.tab_t = 1.0 }
+        }
+    }
+    step_drip(mut s, capped)
+    let mono = now_ms()
+    apply_sleep(mut s, mono)
+    save_timer(mut s)
+}
+
+fn step_drip(mut s: State, capped: f32) {
+    // Melt the hanging card as the island opens so the takeover can take the view.
+    let drip_want = needs_you_alert(s) && !s.want_open && (s.alert_until_ms > 0 || s.approval is .Some(_))
+    if s.reduce_motion {
+        s.drip_progress = 0.0
+        s.drip_melting = false
+    } else if drip_want {
+        s.drip_melting = false
+        s.drip_progress = s.drip_progress + capped / 0.45
+        if s.drip_progress > 1.0 { s.drip_progress = 1.0 }
+    } else if s.drip_progress > 0.0 {
+        s.drip_melting = true
+        s.drip_progress = s.drip_progress - capped / 0.35
+        if s.drip_progress < 0.0 { s.drip_progress = 0.0 }
+        if s.drip_progress == 0.0 { s.drip_melting = false }
+    }
+}
+
+fn apply_sleep(mut s: State, mono_ms: u64) needs { std.sys.Clock } {
+    let wall_ms = std.time.wall_ns() / 1000000
+    if s.last_wall_ms == 0 {
+        s.timer.tick(mono_ms)
+    } else {
+        let mono_delta = if mono_ms >= s.last_mono_ms { mono_ms - s.last_mono_ms } else { 0 }
+        s.timer.catch_up(mono_ms, wall_ms - s.last_wall_ms, mono_delta)
+    }
+    s.last_wall_ms = wall_ms
+    s.last_mono_ms = mono_ms
+}
+
+fn write_timer(s: State) -> bool needs { std.sys.Fs } {
+    let parent = std.path.parent(s.state_path) ?? ""
+    if !parent.is_empty() {
+        let made = try {
+            std.sys.Fs.make_dir_all(parent)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if !made { return false }
+    }
+    let wrote = try {
+        std.sys.Fs.write_atomic(s.state_path, std.bytes.of_str(island.timer.encode(s.timer)))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    wrote
+}
+
+fn save_timer(mut s: State) needs { std.sys.Fs } {
+    if s.timer.remaining_ms == s.saved_remaining_ms && s.timer.phase == s.saved_phase { return }
+    if !write_timer(s) { return }
+    s.saved_remaining_ms = s.timer.remaining_ms
+    s.saved_phase = s.timer.phase
+}
+
+fn load_timer(path: str, focus_secs: u64) -> island.timer.Timer needs { std.sys.Fs } {
+    if focus_secs > 0 { return island.timer.with_duration(focus_secs) }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return island.timer.fresh()
+        std.Malformed { .. } => return island.timer.fresh()
+    }
+    match island.timer.decode(text) {
+        .Some(timer) => timer
+        .None => island.timer.fresh()
+    }
+}
+
+fn read_job_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return .None
+        std.Malformed { .. } => return .None
+    }
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+fn sync_artwork(mut s: State, mut w: ui.Window) needs { std.sys.Fs, ui.WindowHost } {
+    let path = s.music.artwork_path.clone()
+    if path == s.music_art_path { return }
+    if !s.music_art.is_none() {
+        w.release_image(s.music_art)
+        s.music_art = ui.ImageId.none()
+    }
+    if !s.music_art_mini.is_none() {
+        w.release_image(s.music_art_mini)
+        s.music_art_mini = ui.ImageId.none()
+    }
+    s.music_art_path = path.clone()
+    if path.is_empty() { return }
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return }
+    let decoded = image.decode(bytes.view_of(), image.Caps.default()) catch {
+        image.Error.Malformed => return
+        image.Error.Unsupported => return
+        image.Error.PixelLimit { .. } => return
+    }
+    if decoded.w == 0 || decoded.h == 0 || decoded.pixels.is_empty() { return }
+    let art = w.upload_image(decoded.pixels.view_of(), decoded.w.to_u64(), decoded.h.to_u64())
+    let mini = w.upload_image(decoded.pixels.view_of(), decoded.w.to_u64(), decoded.h.to_u64())
+    s.music_art = art
+    s.music_art_mini = mini
+}
+
+fn sync_drip(mut s: State, mut w: ui.Window) needs { ui.WindowHost } {
+    let hang = s.drip_progress
+    let show = !s.reduce_motion && s.approval is .Some(_) && hang > 0.0
+    if !show {
+        if !s.drip_art.is_none() {
+            w.release_image(s.drip_art)
+            s.drip_art = ui.ImageId.none()
+        }
+        s.drip_key = ""
+        return
+    }
+    let pill = pill_w(s)
+    let key: str = ""
+    std.text.push_u64(mut key, (hang * 40.0).to_u64())
+    key.push(":")
+    std.text.push_u64(mut key, pill.to_u64())
+    if key == s.drip_key && !s.drip_art.is_none() { return }
+    if !s.drip_art.is_none() {
+        w.release_image(s.drip_art)
+        s.drip_art = ui.ImageId.none()
+    }
+    let px = island.alertview.raster_drip(pill, hang)
+    let size = island.alertview.raster_size(pill)
+    s.drip_art = w.upload_image(px.view_of(), size.0, size.1)
+    s.drip_key = key
+}
+
+fn sync_demo_art(mut s: State, mut w: ui.Window) needs { ui.WindowHost } {
+    if !s.demo_sample { return }
+    if !s.music_art.is_none() { return }
+    let side: u64 = 128
+    let px = island.demo.artwork_rgba(side)
+    s.music_art = w.upload_image(px.view_of(), side, side)
+    s.music_art_mini = w.upload_image(px.view_of(), side, side)
+    s.music_art_path = "demo"
+}
+
+fn poll_files(mut s: State) needs { std.sys.Fs } {
+    if s.demo_sample { return }
+    let usage_path = std.path.join(s.work_dir, "usage.txt")
+    if s.usage_busy {
+        match read_job_text(usage_path) {
+            .Some(text) => {
+                match island.usage.parse_report(text) {
+                    .Some(report) => {
+                        s.usage = .Some(report)
+                        s.usage_busy = false
+                        s.usage_note = ""
+                    }
+                    .None => {}
+                }
+            }
+            .None => {}
+        }
+    }
+    let music_path = std.path.join(s.work_dir, "music.txt")
+    if s.music_busy {
+        match read_job_text(music_path) {
+            .Some(text) => {
+                s.music = island.music.parse_scan(text)
+                s.music_busy = false
+            }
+            .None => {}
+        }
+    }
+    let now = now_ms()
+    if s.music_busy && watchdog_due(now, s.music_started_ms, MUSIC_WATCHDOG_MS) {
+        s.music_busy = false
+        s.music = island.music.idle(.Error, "Music did not respond")
+    }
+    if s.usage_busy && watchdog_due(now, s.usage_started_ms, USAGE_WATCHDOG_MS) {
+        s.usage_busy = false
+        if s.usage is .None { s.usage_note = "Usage scan did not finish" }
+    }
+}
+
+fn start_music_job(mut s: State, pending_music: str, now: u64) -> Option<std.sys.IoChild> needs { std.sys.Fs, std.sys.Process } {
+    if !pending_music.is_empty() && !s.music_busy {
+        match spawn_child(s, "--music", pending_music, "music.txt") {
+            .Some(child) => {
+                s.music_busy = true
+                s.last_music_ms = now
+                s.music_started_ms = now
+                s.pending_music = ""
+                return .Some(child)
+            }
+            .None => return .None
+        }
+    }
+    if !s.music_busy && (s.last_music_ms == 0 || now - s.last_music_ms > 2000) {
+        match spawn_child(s, "--scan-music", "", "music.txt") {
+            .Some(child) => {
+                s.music_busy = true
+                s.last_music_ms = now
+                s.music_started_ms = now
+                return .Some(child)
+            }
+            .None => return .None
+        }
+    }
+    .None
+}
+
+fn start_usage_job(mut s: State, now: u64) -> Option<std.sys.IoChild> needs { std.sys.Fs, std.sys.Process } {
+    if !s.usage_busy && (s.last_usage_ms == 0 || now - s.last_usage_ms > 30000) {
+        match spawn_child(s, "--scan-usage", "", "usage.txt") {
+            .Some(child) => {
+                s.usage_busy = true
+                s.last_usage_ms = now
+                s.usage_started_ms = now
+                return .Some(child)
+            }
+            .None => return .None
+        }
+    }
+    .None
+}
+
+fn maybe_spawn(mut s: State, pending_music: str, mut music_job: Option<std.sys.IoChild>, mut usage_job: Option<std.sys.IoChild>) needs { std.sys.Fs, std.sys.Process } {
+    if s.demo_sample { return }
+    let now = now_ms()
+    let current_music = move music_job
+    match move current_music {
+        .Some(child) => music_job = .Some(child)
+        .None => music_job = start_music_job(mut s, pending_music, now)
+    }
+    let current_usage = move usage_job
+    match move current_usage {
+        .Some(child) => usage_job = .Some(child)
+        .None => usage_job = start_usage_job(mut s, now)
+    }
+}
+
+fn spawn_child(s: State, mode: str, arg: str, out_name: str) -> Option<std.sys.IoChild> needs { std.sys.Fs, std.sys.Process } {
+    let out = std.path.join(s.work_dir, out_name)
+    let removed = try {
+        std.sys.Fs.remove(out)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = removed
+    let exe = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return .None }
+    let cmd = std.sys.command(exe)
+    std.sys.arg(mut cmd, mode)
+    if !arg.is_empty() { std.sys.arg(mut cmd, arg) }
+    std.sys.arg(mut cmd, out)
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stdin = .Null
+    opts.stdout = .Null
+    opts.stderr = .Null
+    opts.detached = true
+    let child = std.sys.spawn_io(cmd, opts) catch { std.sys.IoError { .. } => return .None }
+    .Some(child)
+}
+
+fn run_child(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    if args.len() < 2 { return 2 }
+    let mode = args[0]
+    if mode == "--scan-usage" {
+        let out = args[1]
+        let roots = island.scan.roots_from_env()
+        let day = island.scan.today_local()
+        let report = match day {
+            .Some(pair) => island.scan.scan_usage(roots, pair.0, pair.1)
+            .None => island.scan.scan_usage(roots, std.time.utc(std.sys.Clock.wall()).date, 0)
+        }
+        std.sys.Fs.write_atomic(out, std.bytes.of_str(island.usage.encode_report(report))) catch { std.sys.IoError { .. } => return 1 }
+        return 0
+    }
+    if mode == "--scan-music" {
+        let out = args[1]
+        let text = island.scan.scan_music()
+        std.sys.Fs.write_atomic(out, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => return 1 }
+        return 0
+    }
+    if mode == "--alert" {
+        return run_alert(args)
+    }
+    if mode == "--alerts-setup" || mode == "--alerts-plan" || mode == "--alerts-remove" {
+        return run_alerts_setup(args)
+    }
+    if mode == "--music" {
+        if args.len() < 3 { return 2 }
+        let text = island.scan.music_command(args[1])
+        std.sys.Fs.write_atomic(args[2], std.bytes.of_str(text)) catch { std.sys.IoError { .. } => return 1 }
+        return 0
+    }
+    2
+}
+
+fn screen_from(dm: ui.DisplayMetrics) -> island.layout.Screen {
+    let fr = dm.frame_rect()
+    let vis = dm.visible_rect()
+    let insets = std.simd.f32x4.to_array(dm.safe_insets)
+    island.layout.Screen {
+        frame_x: fr.x
+        frame_y: fr.y
+        frame_w: fr.w
+        frame_h: fr.h
+        visible_x: vis.x
+        visible_y: vis.y
+        visible_w: vis.w
+        visible_h: vis.h
+        safe_top: insets[1]
+        aux_left: dm.aux_top_left_w
+        aux_right: dm.aux_top_right_w
+        has_notch: dm.has_notch()
+    }
+}
+
+fn ui_flag(arg: str) -> bool {
+    arg == "--demo-expanded" || arg == "--focus-seconds" || arg == "--demo-sample" || arg == "--demo-alert"
+}
+
+fn parse_ui_args(args: Vec<str>) -> (bool, u64) {
+    let parsed = parse_demo_args(args)
+    (parsed.0, parsed.1)
+}
+
+/// `--demo-expanded`, focus seconds, `--demo-sample`, and optional `--demo-alert`.
+fn parse_demo_args(args: Vec<str>) -> (bool, u64, bool, str) {
+    let demo = false
+    let focus_secs: u64 = 0
+    let sample = false
+    let alert: str = ""
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--demo-expanded" { demo = true }
+        if args[i] == "--demo-sample" { sample = true }
+        if args[i] == "--demo-alert" && i + 1 < args.len() {
+            sample = true
+            alert = args[i + 1].clone()
+        }
+        if args[i] == "--focus-seconds" && i + 1 < args.len() {
+            focus_secs = std.num.parse_u64(args[i + 1]) catch {
+                std.Malformed { .. } => 0
+                std.Overflow { .. } => 0
+            }
+        }
+        i += 1
+    }
+    (demo, focus_secs, sample, alert)
+}
+
+pub fn main() -> u8 {
+    let demo = false
+    let focus_secs: u64 = 0
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if child_mode(args) {
+            return run_child(args)
+        }
+        let parsed = parse_demo_args(args)
+        demo = parsed.0
+        focus_secs = parsed.1
+    }
+    let sample = false
+    let demo_alert: str = ""
+    provide { std.sys.Host } {
+        let parsed = parse_demo_args(std.os.args())
+        sample = parsed.2
+        demo_alert = parsed.3.clone()
+    }
+    provide { ui.WindowHost, std.sys.Host } {
+        let .Some(held) = acquire_instance_lock(INSTANCE_LOCK_PATH) else {
+            std.sys.Stdio.eprintln("Island is already running")
+            return 0
+        }
+        let pid = std.sys.Process.pid()
+        let work = work_dir_for(pid)
+        let made = try {
+            std.sys.Fs.make_dir_all(work)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if !made {
+            std.sys.Stdio.eprintln("Island could not create its work directory")
+            release_instance_lock(move held)
+            return 1
+        }
+        let home = std.sys.Env.var_non_empty("HOME") ?? "/tmp"
+        let state_path = timer_state_path(home)
+        let timer = load_timer(state_path, focus_secs)
+        let signals = open_quit_signals()
+        let r = ui.app.Runner.open<Win, Msg>()
+        defer r.close()
+        let s = fresh_state_demo(demo, sample, demo_alert, work, state_path, timer)
+        if sample {
+            s.music = island.demo.music()
+            s.usage = .Some(island.demo.usage())
+            s.usage_note = ""
+        }
+        if !demo_alert.is_empty() {
+            let ev = island.demo.alert(demo_alert)
+            s.alert_tool = ev.tool.clone()
+            s.alert_folder = ev.folder.clone()
+            s.alert_input = ev.kind is .Input
+            s.alert_line = island.demo.headline(ev)
+            if ev.kind is .Approval || ev.kind is .Input {
+                s.approval = .Some(ev)
+                s.drip_progress = 1.0
+            } else {
+                s.alert_until_ms = now_ms() + 60000
+            }
+            // Held alerts sit on the closed pill with the hanging card, matching the mockup.
+            s.demo_open = false
+            s.hover_held = false
+            s.want_open = false
+            s.spring.snap(0.0)
+        }
+        s.home = home.clone()
+        s.alerts_muted = island.alerts.muted(home)
+        s.reduce_motion = island.motionpref.enabled(false)
+        s.last_reduce_ms = now_ms()
+        let alerts_dir = island.alerts.alert_dir(home)
+        let made_alerts = try {
+            std.sys.Fs.make_dir_all(alerts_dir)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        let _ = made_alerts
+        let music_job: Option<std.sys.IoChild> = .None
+        let usage_job: Option<std.sys.IoChild> = .None
+        while r.next(mut s, shell, draw, on) {
+            if quit_signal_pending(signals) { break }
+            let _ = r.with_window(.Island) { mut w =>
+                match w.window_display() {
+                    .Some(dm) => {
+                        s.screen = screen_from(dm)
+                        s.placed = true
+                    }
+                    .None => {}
+                }
+                let host_reduce = w.has_cap(ui.CAP_REDUCE_MOTION)
+                let now_reduce = now_ms()
+                if s.last_reduce_ms == 0 || now_reduce - s.last_reduce_ms >= 1000 {
+                    s.reduce_motion = island.motionpref.enabled(host_reduce)
+                    s.last_reduce_ms = now_reduce
+                } else if host_reduce {
+                    s.reduce_motion = true
+                }
+            }
+            music_job = poll_job(move music_job)
+            usage_job = poll_job(move usage_job)
+            step_motion(mut s)
+            poll_alerts(mut s)
+            poll_files(mut s)
+            let _ = r.with_window(.Island) { mut w =>
+                sync_artwork(mut s, mut w)
+                sync_drip(mut s, mut w)
+                sync_demo_art(mut s, mut w)
+            }
+            if watchdog_due(now_ms(), s.music_started_ms, MUSIC_WATCHDOG_MS) && music_job is .Some(_) {
+                abort_job(move music_job)
+                music_job = .None
+                s.music_busy = false
+            }
+            if watchdog_due(now_ms(), s.usage_started_ms, USAGE_WATCHDOG_MS) && usage_job is .Some(_) {
+                abort_job(move usage_job)
+                usage_job = .None
+                s.usage_busy = false
+            }
+            let pending = s.pending_music.clone()
+            maybe_spawn(mut s, pending, mut music_job, mut usage_job)
+        }
+        abort_job(move music_job)
+        abort_job(move usage_job)
+        let _ = write_timer(s)
+        let cleaned = try {
+            std.sys.Fs.remove_tree(work)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if !cleaned { std.sys.Stdio.eprintln("Island could not remove its work directory") }
+        close_quit_signals(move signals)
+        release_instance_lock(move held)
+        0
+    }
+}

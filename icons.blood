@@ -1,0 +1,152 @@
+namespace island.icons
+
+/// Small vector marks. Drawn here so a missing symbol name cannot leave a blank chip.
+/// `size` is the glyph. The canvas matches the glyph, for callers that already centre it.
+pub fn draw(mut v: ui.View<island.Msg>, key: str, kind: str, size: f32, ink: ui.Color) {
+    island.icons.draw_box(mut v, key, kind, size, size, ink)
+}
+
+/// Draw `glyph` centred in a `canvas` square. Stacks pin a smaller canvas to the
+/// top-left, so the canvas has to fill the chip for the mark to sit in the middle.
+pub fn draw_box(mut v: ui.View<island.Msg>, key: str, kind: str, canvas: f32, glyph: f32, ink: ui.Color) {
+    v.canvas_static(key, ui.Size.new(canvas, canvas), { mut c =>
+        island.icons.paint(mut c, kind, canvas, glyph, ink)
+    })
+}
+
+priv fn paint(mut c: ui.canvas.Ctx, kind: str, canvas: f32, glyph: f32, ink: ui.Color) {
+    let s = glyph / 16.0
+    let ox = (canvas - glyph) * 0.5
+    let oy = (canvas - glyph) * 0.5
+    if kind == "music" { island.icons.music(mut c, s, ox, oy, ink) }
+    else if kind == "timer" { island.icons.timer(mut c, s, ox, oy, ink) }
+    else if kind == "spark" { island.icons.spark(mut c, s, ox, oy, ink) }
+    else if kind == "gear" { island.icons.gear(mut c, s, ox, oy, ink) }
+    else if kind == "play" { island.icons.play(mut c, s, ox, oy, ink) }
+    else if kind == "pause" { island.icons.pause(mut c, s, ox, oy, ink) }
+    else if kind == "prev" { island.icons.prev(mut c, s, ox, oy, ink) }
+    else if kind == "next" { island.icons.next(mut c, s, ox, oy, ink) }
+    else if kind == "reset" { island.icons.reset(mut c, s, ox, oy, ink) }
+}
+
+priv fn music(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.6 * s, ink, caps: ui.CAP_ROUND }
+    // The note leans left in a 16 box. Nudge it so the pair sits on the chip centre.
+    let dx = 0.5 * s
+    c.line(ui.canvas.Pt.new(ox + 6.2 * s + dx, oy + 12.2 * s), ui.canvas.Pt.new(ox + 6.2 * s + dx, oy + 4.2 * s), st)
+    c.line(ui.canvas.Pt.new(ox + 6.2 * s + dx, oy + 4.2 * s), ui.canvas.Pt.new(ox + 12.2 * s + dx, oy + 3.2 * s), st)
+    c.line(ui.canvas.Pt.new(ox + 12.2 * s + dx, oy + 3.2 * s), ui.canvas.Pt.new(ox + 12.2 * s + dx, oy + 10.6 * s), st)
+    island.icons.dot(mut c, ox + 4.6 * s + dx, oy + 12.4 * s, 2.1 * s, ink)
+    island.icons.dot(mut c, ox + 10.6 * s + dx, oy + 10.8 * s, 2.1 * s, ink)
+}
+
+priv fn timer(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.5 * s, ink, caps: ui.CAP_ROUND }
+    c.arc(ui.canvas.Pt.new(ox + 8.0 * s, oy + 8.6 * s), 5.2 * s, 0.0, 6.2831855, st)
+    c.line(ui.canvas.Pt.new(ox + 8.0 * s, oy + 8.6 * s), ui.canvas.Pt.new(ox + 8.0 * s, oy + 5.6 * s), st)
+    c.line(ui.canvas.Pt.new(ox + 8.0 * s, oy + 8.6 * s), ui.canvas.Pt.new(ox + 10.4 * s, oy + 9.6 * s), st)
+    c.line(ui.canvas.Pt.new(ox + 6.4 * s, oy + 2.6 * s), ui.canvas.Pt.new(ox + 9.6 * s, oy + 2.6 * s), st)
+}
+
+priv fn spark(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    island.icons.diamond(mut c, ox + 8.0 * s, oy + 8.0 * s, 6.4 * s, 1.7 * s, ink)
+    island.icons.diamond(mut c, ox + 8.0 * s, oy + 8.0 * s, 1.7 * s, 6.4 * s, ink)
+}
+
+priv fn gear(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.45 * s, ink, caps: ui.CAP_ROUND }
+    let cx = ox + 8.0 * s
+    let cy = oy + 8.0 * s
+    c.arc(ui.canvas.Pt.new(cx, cy), 2.5 * s, 0.0, 6.2831855, st)
+    c.arc(ui.canvas.Pt.new(cx, cy), 4.6 * s, 0.0, 6.2831855, st)
+    let i: u64 = 0
+    while i < 8 {
+        let a = i.to_f32() * 0.7853982
+        let x0 = cx + std.f32.cos(a) * 4.5 * s
+        let y0 = cy + std.f32.sin(a) * 4.5 * s
+        let x1 = cx + std.f32.cos(a) * 6.5 * s
+        let y1 = cy + std.f32.sin(a) * 6.5 * s
+        c.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), st)
+        i += 1
+    }
+}
+
+priv fn play(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    // A play triangle reads left-heavy, so shift it right of the geometric centre.
+    let dx = 0.7 * s
+    c.tri_solid(
+        ui.canvas.Pt.new(ox + 5.4 * s + dx, oy + 3.6 * s),
+        ui.canvas.Pt.new(ox + 12.6 * s + dx, oy + 8.0 * s),
+        ui.canvas.Pt.new(ox + 5.4 * s + dx, oy + 12.4 * s),
+        ink,
+        0u32
+    )
+}
+
+priv fn pause(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    island.icons.bar(mut c, ox + 5.2 * s, oy + 4.0 * s, 2.0 * s, 8.0 * s, ink)
+    island.icons.bar(mut c, ox + 8.8 * s, oy + 4.0 * s, 2.0 * s, 8.0 * s, ink)
+}
+
+priv fn prev(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    island.icons.bar(mut c, ox + 3.6 * s, oy + 4.2 * s, 1.6 * s, 7.6 * s, ink)
+    c.tri_solid(
+        ui.canvas.Pt.new(ox + 12.2 * s, oy + 4.0 * s),
+        ui.canvas.Pt.new(ox + 6.0 * s, oy + 8.0 * s),
+        ui.canvas.Pt.new(ox + 12.2 * s, oy + 12.0 * s),
+        ink,
+        0u32
+    )
+}
+
+priv fn next(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    c.tri_solid(
+        ui.canvas.Pt.new(ox + 3.8 * s, oy + 4.0 * s),
+        ui.canvas.Pt.new(ox + 10.0 * s, oy + 8.0 * s),
+        ui.canvas.Pt.new(ox + 3.8 * s, oy + 12.0 * s),
+        ink,
+        0u32
+    )
+    island.icons.bar(mut c, ox + 10.8 * s, oy + 4.2 * s, 1.6 * s, 7.6 * s, ink)
+}
+
+priv fn reset(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.7 * s, ink, caps: ui.CAP_ROUND }
+    let cx = ox + 8.0 * s
+    let cy = oy + 8.0 * s
+    let r = 4.4 * s
+    // Open arc with a separate chevron, so the mark reads as a turn and not a C.
+    c.arc(ui.canvas.Pt.new(cx, cy), r, 0.55, 4.85, st)
+    let head = ui.canvas.StrokeStyle { width: 1.7 * s, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(cx + 1.2 * s, cy - 5.6 * s), ui.canvas.Pt.new(cx + 5.4 * s, cy - 3.4 * s), head)
+    c.line(ui.canvas.Pt.new(cx + 5.4 * s, cy - 3.4 * s), ui.canvas.Pt.new(cx + 2.0 * s, cy - 1.2 * s), head)
+}
+
+priv fn dot(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, ink: ui.Color) {
+    let o = ui.canvas.Pt.new(cx, cy)
+    let i: u64 = 0
+    while i < 10 {
+        let a0 = 6.2831855 * i.to_f32() / 10.0
+        let a1 = 6.2831855 * (i + 1).to_f32() / 10.0
+        c.tri_solid(o, ui.canvas.Pt.new(cx + r * std.f32.cos(a0), cy + r * std.f32.sin(a0)), ui.canvas.Pt.new(cx + r * std.f32.cos(a1), cy + r * std.f32.sin(a1)), ink, 0u32)
+        i += 1
+    }
+}
+
+priv fn diamond(mut c: ui.canvas.Ctx, cx: f32, cy: f32, h: f32, w: f32, ink: ui.Color) {
+    let n = ui.canvas.Pt.new(cx, cy - h)
+    let e = ui.canvas.Pt.new(cx + w, cy)
+    let s = ui.canvas.Pt.new(cx, cy + h)
+    let ww = ui.canvas.Pt.new(cx - w, cy)
+    c.tri_solid(n, e, s, ink, 0u32)
+    c.tri_solid(n, s, ww, ink, 0u32)
+}
+
+priv fn bar(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+    let a = ui.canvas.Pt.new(x, y)
+    let b = ui.canvas.Pt.new(x + w, y)
+    let d = ui.canvas.Pt.new(x + w, y + h)
+    let e = ui.canvas.Pt.new(x, y + h)
+    c.tri_solid(a, b, d, ink, 0u32)
+    c.tri_solid(a, d, e, ink, 0u32)
+}

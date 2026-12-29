@@ -1,0 +1,2 @@
+{"type":"assistant","timestamp":"2026-04-08T03:00:00.000Z","uuid":"off1","message":{"id":"msg_claude_offset","role":"assistant","usage":{"input_tokens":10,"output_tokens":4,"cache_creation_input_tokens":2,"cache_read_input_tokens":1}}}
+{"type":"assistant","timestamp":"2026-04-08T20:00:00.000Z","uuid":"off2","message":{"id":"msg_claude_offset_late","role":"assistant","usage":{"input_tokens":6,"output_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}

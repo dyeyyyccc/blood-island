@@ -1,0 +1,155 @@
+namespace island.scan
+
+pub fn scan_opencode(roots: island.scan.Roots, today: std.time.Date, offset_s: i64) -> island.usage.Reading needs { std.sys.Env, std.sys.Fs } {
+    let installed = island.scan.file_exists(roots.opencode_db) || island.scan.on_path("opencode")
+    if !installed {
+        return island.usage.reading("OpenCode", .NotInstalled, island.usage.zero(), "OpenCode is not installed")
+    }
+    if !island.scan.file_exists(roots.opencode_db) {
+        return island.usage.reading("OpenCode", .Unavailable, island.usage.zero(), "OpenCode is installed but its local database was not found")
+    }
+    match island.scan.read_opencode(roots.opencode_db, today, offset_s) {
+        .Some(counts) => island.usage.reading("OpenCode", .Ready, counts, "local session database")
+        .None => island.usage.reading("OpenCode", .Unavailable, island.usage.zero(), "OpenCode database has no readable per-message token rows")
+    }
+}
+
+fn read_opencode(path: str, today: std.time.Date, offset_s: i64) -> Option<island.usage.Counts> needs { std.sys.Fs } {
+    let db = bsqlite.Database.open(path) catch {
+        bsqlite.Error.Io | bsqlite.Error.Truncated | bsqlite.Error.Corrupt | bsqlite.Error.InvalidHeader | bsqlite.Error.Unsupported | bsqlite.Error.Sql { .. } | bsqlite.Error.NotFound | bsqlite.Error.Usage | bsqlite.Error.Ambiguous | bsqlite.Error.IntegerOverflow | bsqlite.Error.ResourceLimit | bsqlite.Error.Full | bsqlite.Error.BrokenPipe | bsqlite.Error.Busy | bsqlite.Error.Constraint | bsqlite.Error.Mismatch | bsqlite.Error.Transaction => return .None
+    }
+    let tables = db.query("SELECT name FROM sqlite_master WHERE type = 'table'") catch {
+        bsqlite.Error.Io | bsqlite.Error.Truncated | bsqlite.Error.Corrupt | bsqlite.Error.InvalidHeader | bsqlite.Error.Unsupported | bsqlite.Error.Sql { .. } | bsqlite.Error.NotFound | bsqlite.Error.Usage | bsqlite.Error.Ambiguous | bsqlite.Error.IntegerOverflow | bsqlite.Error.ResourceLimit | bsqlite.Error.Full | bsqlite.Error.BrokenPipe | bsqlite.Error.Busy | bsqlite.Error.Constraint | bsqlite.Error.Mismatch | bsqlite.Error.Transaction => {
+            db.close()
+            return .None
+        }
+    }
+    let has_message = island.scan.table_named(tables, "message")
+    let has_v2 = island.scan.table_named(tables, "session_message")
+    let counts = island.usage.zero()
+    let seen: Set<str> = Set.new()
+    let found = false
+    let unknown = false
+    if has_v2 {
+        match island.scan.query_opencode_v2(mut db) {
+            .Some(rows) => {
+                let typed = island.scan.opencode_rows_have_type(rows)
+                let hit = island.scan.add_opencode_rows(rows, typed, today, offset_s, mut seen, mut counts)
+                if hit.parsed { found = true }
+                if hit.unknown || (hit.saw_tokens && !hit.parsed) { unknown = true }
+            }
+            .None => {
+                db.close()
+                return .None
+            }
+        }
+    }
+    if !found && has_message {
+        let rows = db.query("SELECT id, data, time_created FROM message") catch {
+            bsqlite.Error.Io | bsqlite.Error.Truncated | bsqlite.Error.Corrupt | bsqlite.Error.InvalidHeader | bsqlite.Error.Unsupported | bsqlite.Error.Sql { .. } | bsqlite.Error.NotFound | bsqlite.Error.Usage | bsqlite.Error.Ambiguous | bsqlite.Error.IntegerOverflow | bsqlite.Error.ResourceLimit | bsqlite.Error.Full | bsqlite.Error.BrokenPipe | bsqlite.Error.Busy | bsqlite.Error.Constraint | bsqlite.Error.Mismatch | bsqlite.Error.Transaction => {
+                db.close()
+                return .None
+            }
+        }
+        let hit = island.scan.add_opencode_rows(rows, false, today, offset_s, mut seen, mut counts)
+        if hit.parsed { found = true }
+        if hit.unknown || (hit.saw_tokens && !hit.parsed) { unknown = true }
+    }
+    db.close()
+    if unknown { .None } else if found { .Some(counts) } else { .None }
+}
+
+fn query_opencode_v2(mut db: bsqlite.Database) -> Option<bsqlite.RowSet> needs { std.sys.Fs } {
+    let typed = try {
+        Option.Some(db.query("SELECT id, data, time_created, type FROM session_message")?)
+    } catch {
+        bsqlite.Error.Io | bsqlite.Error.Truncated | bsqlite.Error.Corrupt | bsqlite.Error.InvalidHeader | bsqlite.Error.Unsupported | bsqlite.Error.Sql { .. } | bsqlite.Error.NotFound | bsqlite.Error.Usage | bsqlite.Error.Ambiguous | bsqlite.Error.IntegerOverflow | bsqlite.Error.ResourceLimit | bsqlite.Error.Full | bsqlite.Error.BrokenPipe | bsqlite.Error.Busy | bsqlite.Error.Constraint | bsqlite.Error.Mismatch | bsqlite.Error.Transaction => Option.None<bsqlite.RowSet>
+    }
+    if typed is .Some(_) { return typed }
+    let plain = db.query("SELECT id, data, time_created FROM session_message") catch {
+        bsqlite.Error.Io | bsqlite.Error.Truncated | bsqlite.Error.Corrupt | bsqlite.Error.InvalidHeader | bsqlite.Error.Unsupported | bsqlite.Error.Sql { .. } | bsqlite.Error.NotFound | bsqlite.Error.Usage | bsqlite.Error.Ambiguous | bsqlite.Error.IntegerOverflow | bsqlite.Error.ResourceLimit | bsqlite.Error.Full | bsqlite.Error.BrokenPipe | bsqlite.Error.Busy | bsqlite.Error.Constraint | bsqlite.Error.Mismatch | bsqlite.Error.Transaction => return .None
+    }
+    .Some(plain)
+}
+
+fn opencode_rows_have_type(rows: bsqlite.RowSet) -> bool {
+    let row = rows.get(0)
+    let .Some(r) = row else { return false }
+    r.vals.len() >= 4
+}
+
+struct OpenCodeHit {
+    parsed: bool
+    saw_tokens: bool
+    unknown: bool
+}
+
+fn add_opencode_rows(rows: bsqlite.RowSet, typed: bool, today: std.time.Date, offset_s: i64, mut seen: Set<str>, mut counts: island.usage.Counts) -> island.scan.OpenCodeHit {
+    let saw_tokens = false
+    let parsed = false
+    let unknown = false
+    let i: u64 = 0
+    while i < rows.len() {
+        let row = rows.get(i)
+        i += 1
+        let .Some(r) = row else { continue }
+        if r.vals.len() < 3 { continue }
+        let id = island.scan.cell_text(r.vals[0]) ?? ""
+        let data = island.scan.cell_text(r.vals[1])
+        let .Some(blob) = data else { continue }
+        let ms = island.scan.cell_i64(r.vals[2]) ?? 0
+        let kind = if typed && r.vals.len() >= 4 { island.scan.cell_text(r.vals[3]) ?? "" } else { "" }
+        if blob.contains("\"tokens\"") { saw_tokens = true }
+        if !id.is_empty() && seen.contains(id) { continue }
+        if island.usage.opencode_has_tokens(blob, kind) {
+            parsed = true
+            if !id.is_empty() { seen.insert(id.clone()) }
+        } else if blob.contains("\"tokens\"") {
+            unknown = true
+        }
+        counts.add(island.usage.opencode_row(blob, ms, kind, today, offset_s))
+    }
+    island.scan.OpenCodeHit { parsed, saw_tokens, unknown }
+}
+
+fn table_named(rows: bsqlite.RowSet, name: str) -> bool {
+    let i: u64 = 0
+    while i < rows.len() {
+        let row = rows.get(i)
+        i += 1
+        let .Some(r) = row else { continue }
+        if r.vals.len() < 1 { continue }
+        let text = island.scan.cell_text(r.vals[0])
+        if text is .Some(v) && v == name { return true }
+    }
+    false
+}
+
+fn cell_text(v: bsqlite.OwnedVal) -> Option<str> {
+    match v {
+        .Text(bytes) => {
+            let s = std.text.from_utf8(bytes) catch { std.Malformed { .. } => return .None }
+            .Some(s)
+        }
+        .Blob(bytes) => {
+            let s = std.text.from_utf8(bytes) catch { std.Malformed { .. } => return .None }
+            .Some(s)
+        }
+        _ => .None
+    }
+}
+
+fn cell_i64(v: bsqlite.OwnedVal) -> Option<i64> {
+    match v {
+        .Int(n) => .Some(n)
+        .Text(bytes) => {
+            let s = std.text.from_utf8(bytes) catch { std.Malformed { .. } => return .None }
+            let n = std.num.parse_i64(s.trim()) catch {
+                std.Malformed { .. } => return .None
+                std.Overflow { .. } => return .None
+            }
+            .Some(n)
+        }
+        _ => .None
+    }
+}

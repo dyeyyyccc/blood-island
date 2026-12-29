@@ -1,0 +1,239 @@
+namespace island.anim
+
+test "spring reverses from its current value" {
+    let s = island.anim.spring(0.0)
+    s.set_target(1.0)
+    let i: u64 = 0
+    while i < 8 {
+        s.step(0.016, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+        i += 1
+    }
+    assert s.value > 0.05
+    assert s.value < 1.0
+    let mid = s.value
+    s.set_target(0.0)
+    let j: u64 = 0
+    while j < 12 {
+        s.step(0.016, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+        j += 1
+    }
+    assert s.value < mid
+    assert s.target == 0.0
+}
+
+test "spring settles with no overshoot" {
+    let s = island.anim.spring(0.0)
+    s.set_target(1.0)
+    let peak = 0.0
+    let i: u64 = 0
+    while i < 120 {
+        s.step(0.016, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+        if s.value > peak { peak = s.value }
+        i += 1
+    }
+    assert s.settled()
+    assert peak <= 1.001
+    assert peak > 0.9
+}
+
+test "content fades after the shape starts moving" {
+    assert island.anim.collapsed_opacity(0.0) == 1.0
+    assert island.anim.expanded_opacity(0.0) == 0.0
+    assert island.anim.expanded_opacity(0.15) == 0.0
+    assert island.anim.expanded_opacity(0.26) == 0.0
+    assert island.anim.collapsed_opacity(0.36) == 0.0
+    let mid = island.anim.collapsed_opacity(0.28) + island.anim.expanded_opacity(0.28)
+    assert mid > 0.2
+    assert island.anim.expanded_opacity(1.0) == 1.0
+    assert island.anim.collapsed_opacity(1.0) == 0.0
+}
+
+test "spring reverses from the current value and velocity, not from the start" {
+    let s = island.anim.spring(0.0)
+    s.set_target(1.0)
+    let i: u64 = 0
+    while i < 8 {
+        s.step(0.016, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+        i += 1
+    }
+    assert s.value > 0.05
+    assert s.value < 1.0
+    assert s.velocity > 0.0
+    let mid = s.value
+    let speed = s.velocity
+    s.set_target(0.0)
+    assert s.value == mid
+    assert s.velocity == speed
+    assert s.target == 0.0
+    s.step(0.016, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+    // The pill keeps its current size. It must not jump back to the collapsed start.
+    assert s.value > 0.05
+    assert s.value < 1.0
+    let delta = if s.value > mid { s.value - mid } else { mid - s.value }
+    assert delta < 0.08
+    let j: u64 = 0
+    while j < 16 {
+        s.step(0.016, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+        j += 1
+    }
+    assert s.value < mid
+    assert s.target == 0.0
+}
+
+test "collapsed and expanded opacity never both fully visible in a way that spills" {
+    let i: u64 = 0
+    while i <= 100 {
+        let expand = i.to_f32() / 100.0
+        let collapsed = island.anim.collapsed_opacity(expand)
+        let expanded = island.anim.expanded_opacity(expand)
+        assert collapsed >= 0.0
+        assert collapsed <= 1.0
+        assert expanded >= 0.0
+        assert expanded <= 1.0
+        assert !(collapsed > 0.99 && expanded > 0.99)
+        assert collapsed + expanded > 0.12
+        i += 1
+    }
+    assert island.anim.collapsed_opacity(0.0) == 1.0
+    assert island.anim.expanded_opacity(0.0) == 0.0
+    assert island.anim.collapsed_opacity(1.0) == 0.0
+    assert island.anim.expanded_opacity(1.0) == 1.0
+}
+
+test "Reduce Motion fade reaches 0 and 1" {
+    let fade = 0.0
+    assert island.anim.reduced_opacity(true, fade, true) == 0.0
+    assert island.anim.reduced_opacity(true, fade, false) == 1.0
+    assert island.anim.reduced_opacity(false, fade, true) == 1.0
+    assert island.anim.reduced_opacity(false, fade, false) == 0.0
+    let i: u64 = 0
+    while i < 24 {
+        fade = island.anim.fade_step(fade, 0.016)
+        i += 1
+    }
+    assert fade == 1.0
+    assert island.anim.reduced_opacity(true, fade, true) == 1.0
+    assert island.anim.reduced_opacity(true, fade, false) == 0.0
+    assert island.anim.reduced_opacity(false, fade, true) == 0.0
+    assert island.anim.reduced_opacity(false, fade, false) == 1.0
+    fade = island.anim.fade_step(fade, 0.016)
+    assert fade == 1.0
+}
+
+test "snappy morph never overshoots and then settles" {
+    let open = island.anim.spring(0.0)
+    open.set_target(1.0)
+    let peak = 0.0
+    let i: u64 = 0
+    while i < 120 {
+        open.step(0.016, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+        if open.value > peak { peak = open.value }
+        i += 1
+    }
+    assert peak <= 1.001
+    assert open.settled()
+    assert open.value == 1.0
+
+    let close = island.anim.spring(1.0)
+    close.set_target(0.0)
+    let trough = 1.0
+    let j: u64 = 0
+    while j < 120 {
+        close.step(0.016, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+        if close.value < trough { trough = close.value }
+        j += 1
+    }
+    assert trough >= -0.001
+    assert close.settled()
+    assert close.value == 0.0
+}
+
+test "stagger delays later items by 58 ms" {
+    assert island.anim.STAGGER_SECS == 0.058
+    assert island.anim.stagger(0.0, 0, 0.29) == 0.0
+    assert island.anim.stagger(0.058, 1, 0.29) == 0.0
+    assert island.anim.stagger(0.116, 2, 0.29) == 0.0
+    let first = island.anim.stagger(0.10, 0, 0.29)
+    let second = island.anim.stagger(0.10, 1, 0.29)
+    let third = island.anim.stagger(0.10, 2, 0.29)
+    assert first > second
+    assert second > third
+    assert island.anim.snappy(0.30, 0.30) == 1.0
+    assert island.anim.tab_slide(0.0, 1.0, 28.0, false) == 28.0
+    assert island.anim.tab_slide(1.0, 1.0, 28.0, false) == 0.0
+}
+
+test "snappy ease never overshoots and is settled at 0.3 s" {
+    assert island.anim.MORPH_DURATION == 0.30
+    assert island.anim.MORPH_BOUNCE == 0.0
+    assert island.anim.snappy(0.0, island.anim.MORPH_DURATION) == 0.0
+    assert island.anim.snappy(island.anim.MORPH_DURATION, island.anim.MORPH_DURATION) == 1.0
+    let prev = 0.0
+    let i: u64 = 0
+    while i <= 30 {
+        let t = i.to_f32() * 0.01
+        let y = island.anim.snappy(t, island.anim.MORPH_DURATION)
+        assert y >= 0.0
+        assert y <= 1.0
+        assert y >= prev
+        prev = y
+        i += 1
+    }
+    let s = island.anim.spring(0.0)
+    s.set_target(1.0)
+    let peak: f32 = 0.0
+    let elapsed: f32 = 0.0
+    while elapsed < 0.30 {
+        s.step(0.016, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+        if s.value > peak { peak = s.value }
+        elapsed = elapsed + 0.016
+    }
+    assert peak <= 1.0
+    assert s.value > 0.95
+}
+
+test "interruptible spring keeps velocity when the target changes" {
+    let s = island.anim.spring(0.0)
+    s.set_target(1.0)
+    let i: u64 = 0
+    while i < 6 {
+        s.step(0.016, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+        i += 1
+    }
+    assert s.value > 0.05
+    assert s.velocity > 0.0
+    let mid = s.value
+    let speed = s.velocity
+    s.set_target(0.0)
+    assert s.value == mid
+    assert s.velocity == speed
+    s.step(0.016, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+    assert s.value > 0.0
+    assert s.value < 1.0
+    let peak = s.value
+    let j: u64 = 0
+    while j < 80 {
+        s.step(0.016, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+        if s.value > peak { peak = s.value }
+        assert s.value >= -0.001
+        j += 1
+    }
+    assert peak <= 1.0
+    assert s.settled()
+    assert s.value == 0.0
+}
+
+test "tab mix eases from the old index to the new index" {
+    assert island.anim.tab_mix(0.0, 2.0, 0.0) == 0.0
+    assert island.anim.tab_mix(0.0, 2.0, 1.0) == 2.0
+    let mid = island.anim.tab_mix(0.0, 1.0, 0.5)
+    assert mid > 0.0
+    assert mid < 1.0
+    let back = island.anim.tab_mix(2.0, 0.0, 0.5)
+    assert back < 2.0
+    assert back > 0.0
+    assert island.anim.tab_slide(0.0, 1.0, 28.0, true) == 0.0
+    assert island.anim.tab_slide(1.0, 1.0, 28.0, true) == -28.0
+    assert island.anim.tab_slide(0.0, -1.0, 28.0, false) == -28.0
+    assert island.anim.tab_slide(1.0, -1.0, 28.0, false) == 0.0
+}

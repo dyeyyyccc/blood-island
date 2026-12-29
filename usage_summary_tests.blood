@@ -1,0 +1,61 @@
+namespace island.usage
+
+test "commas group thousands and leave short totals alone" {
+    assert island.usage.commas(0) == "0"
+    assert island.usage.commas(12) == "12"
+    assert island.usage.commas(999) == "999"
+    assert island.usage.commas(1000) == "1,000"
+    assert island.usage.commas(1234567) == "1,234,567"
+}
+
+test "summary keeps ready totals distinct from missing and failed reads" {
+    let ready = island.usage.reading("Codex", .Ready, island.usage.Counts { input: 1, output: 2, cache_read: 0, cache_write: 0, total: 1234, events: 1 }, "local")
+    assert island.usage.summary(ready) == "1,234 tokens today"
+    let err = island.usage.reading("Claude Code", .Error, island.usage.zero(), "could not read a log")
+    assert island.usage.summary(err) == "could not read"
+    let missing = island.usage.reading("Gemini CLI", .NotInstalled, island.usage.zero(), "missing")
+    assert island.usage.summary(missing) == "not installed"
+}
+
+test "parse_line and parse_report reject short or unknown rows" {
+    assert island.usage.parse_line("Codex\tready\t1") is .None
+    assert island.usage.parse_line("Codex\tmystery\t1\t2\t3\t4\t5\tdetail") is .None
+    assert island.usage.parse_report("only one line") is .None
+    let short = "Claude Code\tnot_installed\t0\t0\t0\t0\t0\tmissing\n"
+    assert island.usage.parse_report(short) is .None
+}
+
+test "claude totals add cache tokens and nested totals do not" {
+    assert island.usage.claude_total(10, 4, 3, 2) == 19
+    assert island.usage.nested_total(10, 4) == 14
+}
+
+test "on_day uses the local offset rather than UTC date alone" {
+    let .Some(ts) = island.usage.parse_stamp("2026-04-08T02:00:00Z") else {
+        assert false
+        return
+    }
+    let utc_day = std.time.parse_date("2026-04-08")?
+    let prev_day = std.time.parse_date("2026-04-07")?
+    assert island.usage.on_day(ts, utc_day, 0)
+    // UTC-5 puts 02:00Z on the previous local evening.
+    assert island.usage.on_day(ts, prev_day, -5 * 3600)
+    assert !island.usage.on_day(ts, utc_day, -5 * 3600)
+}
+
+test "encode sanitizes tabs and newlines in the detail field" {
+    let r = island.usage.reading("OpenCode", .Unavailable, island.usage.zero(), "line\tone\nline two")
+    let text = island.usage.line(r)
+    let parts = text.split("\t")
+    assert parts.len() == 8
+    assert parts[7] == "line one line two"
+}
+
+test "inline claude jsonl ignores a user row and a response with no id" {
+    let text = "{\"type\":\"user\",\"timestamp\":\"2026-04-08T13:00:00.000Z\",\"message\":{\"role\":\"user\"}}\n{\"type\":\"assistant\",\"timestamp\":\"2026-04-08T13:01:00.000Z\",\"message\":{\"role\":\"assistant\",\"usage\":{\"input_tokens\":4,\"output_tokens\":2,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}\n{\"type\":\"assistant\",\"timestamp\":\"2026-04-08T13:02:00.000Z\",\"message\":{\"id\":\"msg_synth_inline\",\"role\":\"assistant\",\"usage\":{\"input_tokens\":4,\"output_tokens\":2,\"cache_creation_input_tokens\":1,\"cache_read_input_tokens\":1}}}\n"
+    let day = std.time.parse_date("2026-04-08")?
+    let counts = island.usage.claude_jsonl(text, day, 0)
+    assert counts.events == 1
+    assert counts.total == 4 + 2 + 1 + 1
+    assert island.usage.claude_has_usage(text)
+}

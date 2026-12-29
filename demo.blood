@@ -1,0 +1,79 @@
+namespace island.demo
+
+/// Invented sample data for `--demo-sample`. Never used unless that flag is set.
+pub const TITLE: str = "North Window — Harbour Lights (Live at the Old Pier)"
+pub const ARTIST: str = "Harbour Lights"
+pub const FOLDER: str = "island-demo"
+
+pub fn music() -> island.music.NowPlaying {
+    island.music.NowPlaying {
+        status: .Playing
+        title: island.demo.TITLE
+        artist: island.demo.ARTIST
+        detail: ""
+        position_ms: 78000
+        duration_ms: 214000
+        artwork_path: ""
+    }
+}
+
+pub fn usage() -> island.usage.Report {
+    island.usage.Report {
+        claude: island.usage.reading("Claude Code", .Ready, island.demo.counts(12345), "sample")
+        codex: island.usage.reading("Codex", .Ready, island.demo.counts(6789), "sample")
+        cursor: island.usage.reading("Cursor", .NotInstalled, island.usage.zero(), "")
+        gemini: island.usage.reading("Gemini CLI", .Ready, island.demo.counts(3210), "sample")
+        opencode: island.usage.reading("OpenCode", .NotInstalled, island.usage.zero(), "")
+    }
+}
+
+pub fn alert(kind: str) -> island.alerts.Event {
+    let parsed = island.alerts.kind_from(kind) ?? island.alerts.Kind.Approval
+    island.alerts.Event {
+        tool: "Claude Code"
+        kind: parsed
+        folder: island.demo.FOLDER
+        session: "demo-session"
+        key: "demo-alert"
+    }
+}
+
+pub fn headline(ev: island.alerts.Event) -> str {
+    if ev.kind is .Done { return "${ev.tool} finished" }
+    if ev.kind is .Input { return "${ev.tool} needs input" }
+    "${ev.tool} needs you"
+}
+
+/// Square invented cover. A dusk gradient, not a photo from this Mac.
+pub fn artwork_rgba(side: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(side * side * 4)
+    let y: u64 = 0
+    while y < side {
+        let x: u64 = 0
+        while x < side {
+            let u = x.to_f32() / side.to_f32()
+            let v = y.to_f32() / side.to_f32()
+            let r = (40.0 + 180.0 * u).to_u8()
+            let g = (24.0 + 70.0 * (1.0 - v)).to_u8()
+            let b = (70.0 + 120.0 * v).to_u8()
+            out.push_byte(r)
+            out.push_byte(g)
+            out.push_byte(b)
+            out.push_byte(255u8)
+            x += 1
+        }
+        y += 1
+    }
+    out
+}
+
+priv fn counts(total: u64) -> island.usage.Counts {
+    island.usage.Counts {
+        input: total
+        output: 0
+        cache_read: 0
+        cache_write: 0
+        total
+        events: 1
+    }
+}

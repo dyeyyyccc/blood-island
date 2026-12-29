@@ -1,0 +1,31 @@
+namespace island.theme
+
+/// Redesign accents. Red is only for needs-you. Green is only for done.
+pub fn music() -> ui.Color { ui.Color.srgb(255u8, 55u8, 95u8, 1.0) }
+pub fn timer() -> ui.Color { ui.Color.srgb(255u8, 176u8, 32u8, 1.0) }
+pub fn usage() -> ui.Color { ui.Color.srgb(100u8, 210u8, 255u8, 1.0) }
+pub fn needs_you() -> ui.Color { ui.Color.srgb(255u8, 69u8, 58u8, 1.0) }
+pub fn done() -> ui.Color { ui.Color.srgb(48u8, 209u8, 88u8, 1.0) }
+
+pub fn ink() -> ui.Color { ui.Color.srgb(245u8, 245u8, 247u8, 1.0) }
+pub fn mute() -> ui.Color { ui.Color.srgb(168u8, 168u8, 176u8, 1.0) }
+pub fn island() -> ui.Color { ui.Color.srgb(0u8, 0u8, 0u8, 1.0) }
+pub fn chip() -> ui.Color { ui.Color.srgb(28u8, 28u8, 30u8, 1.0) }
+pub fn chip_hover() -> ui.Color { ui.Color.srgb(44u8, 44u8, 48u8, 1.0) }
+pub fn track() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.18) }
+
+pub const TITLE: f32 = 24.0
+pub const BODY: f32 = 14.0
+pub const CAPTION: f32 = 12.0
+pub const DIGITS: f32 = 44.0
+pub const TAB: f32 = 32.0
+pub const ART: f32 = 128.0
+pub const ART_MINI: f32 = 18.0
+pub const PAD_X: f32 = 18.0
+pub const PAD_Y: f32 = 12.0
+pub const GAP: f32 = 10.0
+
+pub fn title_font() -> ui.Font { ui.Font.sized(island.theme.TITLE, ui.FACE_BOLD) }
+pub fn body_font() -> ui.Font { ui.Font.sized(island.theme.BODY, ui.FACE_MEDIUM) }
+pub fn caption_font() -> ui.Font { ui.Font.sized(island.theme.CAPTION, ui.FACE_REGULAR) }
+pub fn digits_font() -> ui.Font { ui.Font.sized(island.theme.DIGITS, ui.FACE_TABULAR_MONO) }

@@ -1,0 +1,6 @@
+{"sessionId":"synth-rewrite","projectHash":"synth","startTime":"2026-04-08T12:00:00.000Z","lastUpdated":"2026-04-08T12:05:00.000Z"}
+{"id":"rw1","timestamp":"2026-04-08T12:01:00.000Z","type":"gemini","tokens":null}
+{"id":"rw1","timestamp":"2026-04-08T12:01:00.000Z","type":"gemini","tokens":{"input":10,"output":2,"cached":1,"thoughts":1,"tool":0,"total":13}}
+{"id":"rw1","timestamp":"2026-04-08T12:01:00.000Z","type":"gemini","tokens":{"input":20,"output":4,"cached":2,"thoughts":2,"tool":0,"total":26}}
+{"id":"rw2","timestamp":"2026-04-08T12:02:00.000Z","type":"gemini","tokens":{"input":8,"output":1,"cached":0,"thoughts":0,"tool":0,"total":9}}
+{"id":"rw2","timestamp":"2026-04-08T12:02:00.000Z","type":"gemini","tokens":{"input":8,"output":1,"cached":0,"thoughts":0,"tool":0,"total":9},"toolCalls":[]}

@@ -1,0 +1,172 @@
+namespace island.scan
+
+fn gemini_scan_roots(home: str) -> island.scan.Roots {
+    island.scan.Roots {
+        home: home.clone()
+        claude_dir: std.path.join(home, ".claude")
+        codex_dir: std.path.join(home, ".codex")
+        gemini_dir: std.path.join(home, ".gemini")
+        opencode_db: std.path.join(home, "opencode.db")
+        cursor_support: std.path.join(home, "CursorSupport")
+        cursor_home: std.path.join(home, ".cursor")
+    }
+}
+
+fn gemini_scan_day() -> std.time.Date {
+    std.time.parse_date("2026-04-08") catch { std.Malformed { .. } => std.time.civil_from_days(0) }
+}
+
+test "gemini scanner missing tool is not installed" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-gemini-missing")?
+        defer tmp.close_quiet()
+        let roots = gemini_scan_roots(tmp.path())
+        let reading = island.scan.scan_gemini(roots, gemini_scan_day(), 0)
+        assert reading.status is .NotInstalled
+        assert reading.counts.total == 0
+    }
+}
+
+test "gemini scanner installed with empty logs is ready zero" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-gemini-empty")?
+        defer tmp.close_quiet()
+        let chats = std.path.join(tmp.path(), ".gemini/tmp/synth/chats")
+        std.sys.Fs.make_dir_all(chats)?
+        std.sys.write_text(std.path.join(chats, "session-empty.jsonl"), "")?
+        let roots = gemini_scan_roots(tmp.path())
+        let reading = island.scan.scan_gemini(roots, gemini_scan_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 0
+        assert reading.counts.events == 0
+    }
+}
+
+test "gemini scanner reads chats jsonl and skips repeats" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-gemini-jsonl")?
+        defer tmp.close_quiet()
+        let chats = std.path.join(tmp.path(), ".gemini/tmp/synth/chats")
+        std.sys.Fs.make_dir_all(chats)?
+        let fixture = std.sys.Fs.read_text("fixtures/gemini-session.jsonl")?
+        std.sys.write_text(std.path.join(chats, "session-synth.jsonl"), fixture)?
+        let roots = gemini_scan_roots(tmp.path())
+        let reading = island.scan.scan_gemini(roots, gemini_scan_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.events == 1
+        assert reading.counts.input == 120
+        assert reading.counts.output == 15
+        assert reading.counts.cache_read == 20
+        assert reading.counts.total == 135
+    }
+}
+
+test "gemini scanner reads legacy json sessions" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-gemini-legacy")?
+        defer tmp.close_quiet()
+        let chats = std.path.join(tmp.path(), ".gemini/tmp/synth/chats")
+        std.sys.Fs.make_dir_all(chats)?
+        let fixture = std.sys.Fs.read_text("fixtures/gemini-legacy.json")?
+        std.sys.write_text(std.path.join(chats, "session-legacy.json"), fixture)?
+        let roots = gemini_scan_roots(tmp.path())
+        let reading = island.scan.scan_gemini(roots, gemini_scan_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 49
+        assert reading.counts.input == 40
+    }
+}
+
+test "gemini scanner does not double count resumed json and jsonl" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-gemini-resume")?
+        defer tmp.close_quiet()
+        let chats = std.path.join(tmp.path(), ".gemini/tmp/synth/chats")
+        std.sys.Fs.make_dir_all(chats)?
+        let legacy = std.sys.Fs.read_text("fixtures/gemini-resume.json")?
+        let jsonl = std.sys.Fs.read_text("fixtures/gemini-resume.jsonl")?
+        std.sys.write_text(std.path.join(chats, "session-resume.json"), legacy)?
+        std.sys.write_text(std.path.join(chats, "session-resume.jsonl"), jsonl)?
+        let roots = gemini_scan_roots(tmp.path())
+        let reading = island.scan.scan_gemini(roots, gemini_scan_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.events == 2
+        assert reading.counts.total == 21
+    }
+}
+
+test "gemini scanner unknown format is unavailable" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-gemini-unknown")?
+        defer tmp.close_quiet()
+        let chats = std.path.join(tmp.path(), ".gemini/tmp/synth/chats")
+        std.sys.Fs.make_dir_all(chats)?
+        let fixture = std.sys.Fs.read_text("fixtures/gemini-unknown.jsonl")?
+        std.sys.write_text(std.path.join(chats, "session-unknown.jsonl"), fixture)?
+        let roots = gemini_scan_roots(tmp.path())
+        let reading = island.scan.scan_gemini(roots, gemini_scan_day(), 0)
+        assert reading.status is .Unavailable
+        assert reading.counts.total == 0
+    }
+}
+
+test "gemini scanner deleted session file is ignored" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-gemini-deleted")?
+        defer tmp.close_quiet()
+        let chats = std.path.join(tmp.path(), ".gemini/tmp/synth/chats")
+        std.sys.Fs.make_dir_all(chats)?
+        let path = std.path.join(chats, "session-gone.jsonl")
+        let fixture = std.sys.Fs.read_text("fixtures/gemini-session.jsonl")?
+        std.sys.write_text(path, fixture)?
+        std.sys.Fs.remove(path)?
+        let roots = gemini_scan_roots(tmp.path())
+        let reading = island.scan.scan_gemini(roots, gemini_scan_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 0
+    }
+}
+
+test "gemini scanner half-written file keeps complete lines" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-gemini-half")?
+        defer tmp.close_quiet()
+        let chats = std.path.join(tmp.path(), ".gemini/tmp/synth/chats")
+        std.sys.Fs.make_dir_all(chats)?
+        let fixture = std.sys.Fs.read_text("fixtures/gemini-halfwritten.jsonl")?
+        std.sys.write_text(std.path.join(chats, "session-half.jsonl"), fixture)?
+        let roots = gemini_scan_roots(tmp.path())
+        let reading = island.scan.scan_gemini(roots, gemini_scan_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 16
+    }
+}
+
+test "gemini scanner local day boundary uses offset" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-gemini-boundary")?
+        defer tmp.close_quiet()
+        let chats = std.path.join(tmp.path(), ".gemini/tmp/synth/chats")
+        std.sys.Fs.make_dir_all(chats)?
+        let fixture = std.sys.Fs.read_text("fixtures/gemini-boundary.jsonl")?
+        std.sys.write_text(std.path.join(chats, "session-boundary.jsonl"), fixture)?
+        let roots = gemini_scan_roots(tmp.path())
+        let reading = island.scan.scan_gemini(roots, gemini_scan_day(), 0 - 25200)
+        assert reading.status is .Ready
+        assert reading.counts.total == 44
+        assert reading.counts.events == 2
+    }
+}
+
+test "gemini scanner installed dir without tmp is ready zero" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-gemini-nologs")?
+        defer tmp.close_quiet()
+        std.sys.Fs.make_dir_all(std.path.join(tmp.path(), ".gemini"))?
+        let roots = gemini_scan_roots(tmp.path())
+        let reading = island.scan.scan_gemini(roots, gemini_scan_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 0
+        assert reading.detail == "no session logs yet"
+    }
+}

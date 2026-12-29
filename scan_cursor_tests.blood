@@ -1,0 +1,92 @@
+namespace island.scan
+
+fn cursor_scan_roots(home: str) -> island.scan.Roots {
+    island.scan.Roots {
+        home: home.clone()
+        claude_dir: std.path.join(home, ".claude")
+        codex_dir: std.path.join(home, ".codex")
+        gemini_dir: std.path.join(home, ".gemini")
+        opencode_db: std.path.join(home, "opencode.db")
+        cursor_support: std.path.join(home, "CursorSupport")
+        cursor_home: std.path.join(home, ".cursor")
+    }
+}
+
+test "cursor scanner missing tool is not installed" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-cursor-missing")?
+        defer tmp.close_quiet()
+        let roots = cursor_scan_roots(tmp.path())
+        let reading = island.scan.scan_cursor(roots)
+        assert reading.status is .NotInstalled
+        assert reading.counts.total == 0
+        assert reading.counts.input == 0
+        assert reading.counts.output == 0
+    }
+}
+
+test "cursor home folder alone is not proof Cursor is installed" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-cursor-home")?
+        defer tmp.close_quiet()
+        std.sys.Fs.make_dir_all(std.path.join(tmp.path(), ".cursor"))?
+        std.sys.write_text(std.path.join(tmp.path(), ".cursor/tokenCount.json"), "{\"tokenCount\":{\"inputTokens\":999,\"outputTokens\":999}}")?
+        let roots = cursor_scan_roots(tmp.path())
+        let reading = island.scan.scan_cursor(roots)
+        assert reading.status is .NotInstalled
+        assert reading.counts.total == 0
+        assert reading.counts.input == 0
+    }
+}
+
+test "cursor support dir marks usage unavailable with the official route" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-cursor-support")?
+        defer tmp.close_quiet()
+        std.sys.Fs.make_dir_all(std.path.join(tmp.path(), "CursorSupport"))?
+        std.sys.write_text(std.path.join(tmp.path(), "CursorSupport/state.vscdb"), "not a real database")?
+        let roots = cursor_scan_roots(tmp.path())
+        let reading = island.scan.scan_cursor(roots)
+        assert reading.status is .Unavailable
+        assert reading.counts.total == 0
+        assert reading.counts.input == 0
+        assert reading.counts.output == 0
+        assert reading.counts.cache_read == 0
+        assert reading.counts.cache_write == 0
+        assert reading.detail.contains("cursor.com/dashboard")
+        assert reading.detail.contains("POST /teams/filtered-usage-events")
+        assert island.usage.summary(reading) == "unavailable"
+    }
+}
+
+test "cursor app in the home Applications folder is installed" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-cursor-app")?
+        defer tmp.close_quiet()
+        std.sys.Fs.make_dir_all(std.path.join(tmp.path(), "Applications/Cursor.app"))?
+        let roots = cursor_scan_roots(tmp.path())
+        let reading = island.scan.scan_cursor(roots)
+        assert reading.status is .Unavailable
+        assert reading.counts.total == 0
+        assert reading.detail.contains("cursor.com/dashboard")
+    }
+}
+
+test "cursor temp home does not inherit the host install" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-cursor-isolated")?
+        defer tmp.close_quiet()
+        let roots = cursor_scan_roots(tmp.path())
+        let reading = island.scan.scan_cursor(roots)
+        assert reading.status is .NotInstalled
+        assert reading.counts.total == 0
+        assert reading.counts.input == 0
+        assert reading.counts.output == 0
+    }
+}
+
+test "cursor official detail never includes a made-up token count" {
+    assert island.scan.CURSOR_OFFICIAL.contains("cursor.com/dashboard")
+    assert island.scan.CURSOR_OFFICIAL.contains("POST /teams/filtered-usage-events")
+    assert !island.scan.CURSOR_OFFICIAL.contains("tokenCount")
+}

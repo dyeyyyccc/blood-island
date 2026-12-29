@@ -1,0 +1,315 @@
+namespace island.timer
+
+test "fresh timer is 25 minutes and idle" {
+    let t = island.timer.fresh()
+    assert t.phase is .Idle
+    assert t.remaining_ms == 25 * 60 * 1000
+    assert island.timer.format_mmss(t.remaining_ms) == "25:00"
+    assert !t.shows_in_pill()
+}
+
+test "start pause and reset" {
+    let t = island.timer.fresh()
+    t.start(1000)
+    assert t.phase is .Running
+    t.tick(1000 + 1500)
+    assert t.remaining_ms == 25 * 60 * 1000 - 1500
+    t.pause(1000 + 1500)
+    assert t.phase is .Paused
+    let paused = t.remaining_ms
+    t.tick(1000 + 9000)
+    assert t.remaining_ms == paused
+    t.start(20000)
+    t.tick(21000)
+    assert t.remaining_ms == paused - 1000
+    t.reset()
+    assert t.phase is .Idle
+    assert t.remaining_ms == 25 * 60 * 1000
+    assert !t.shows_in_pill()
+}
+
+test "countdown reaches done and formats without shifting width" {
+    let t = island.timer.fresh()
+    t.start(0)
+    t.tick(25 * 60 * 1000)
+    assert t.phase is .Done
+    assert t.remaining_ms == 0
+    assert island.timer.format_mmss(0) == "00:00"
+    assert island.timer.format_mmss(1000) == "00:01"
+    assert island.timer.format_mmss(61000) == "01:01"
+    assert island.timer.format_mmss(25 * 60 * 1000).len() == 5
+    assert island.timer.format_mmss(9 * 60 * 1000 + 5000).len() == 5
+}
+
+test "reaching zero marks done and stays at zero" {
+    let t = island.timer.fresh()
+    t.start(0)
+    t.tick(25 * 60 * 1000 - 1)
+    assert t.phase is .Running
+    assert t.remaining_ms == 1
+    t.tick(25 * 60 * 1000)
+    assert t.phase is .Done
+    assert t.remaining_ms == 0
+    assert t.shows_in_pill()
+    assert island.timer.format_mmss(t.remaining_ms) == "00:00"
+    t.tick(25 * 60 * 1000 + 5000)
+    assert t.phase is .Done
+    assert t.remaining_ms == 0
+    t.pause(25 * 60 * 1000 + 8000)
+    assert t.phase is .Done
+    assert t.remaining_ms == 0
+}
+
+test "pause at the last millisecond becomes done" {
+    let t = island.timer.with_duration(2)
+    t.start(100)
+    t.pause(100 + 2000)
+    assert t.phase is .Done
+    assert t.remaining_ms == 0
+}
+
+test "repeated start clicks while running do not restart" {
+    let t = island.timer.fresh()
+    t.start(1000)
+    t.tick(2500)
+    let left = t.remaining_ms
+    let anchor = t.anchor_ms
+    t.start(9000)
+    assert t.phase is .Running
+    assert t.anchor_ms == anchor
+    assert t.remaining_at_anchor_ms == 25 * 60 * 1000
+    t.tick(3000)
+    assert t.remaining_ms == left - 500
+    t.start(3000)
+    t.tick(4000)
+    assert t.remaining_ms == 25 * 60 * 1000 - 3000
+}
+
+test "pause while not running is a no-op" {
+    let idle = island.timer.fresh()
+    idle.pause(5000)
+    assert idle.phase is .Idle
+    assert idle.remaining_ms == 25 * 60 * 1000
+
+    let paused = island.timer.fresh()
+    paused.start(0)
+    paused.tick(2000)
+    paused.pause(2000)
+    let left = paused.remaining_ms
+    paused.pause(8000)
+    assert paused.phase is .Paused
+    assert paused.remaining_ms == left
+
+    let done = island.timer.with_duration(1)
+    done.start(0)
+    done.tick(1000)
+    assert done.phase is .Done
+    done.pause(4000)
+    assert done.phase is .Done
+    assert done.remaining_ms == 0
+}
+
+test "reset while running returns to idle full duration" {
+    let t = island.timer.fresh()
+    t.start(1000)
+    t.tick(4500)
+    assert t.phase is .Running
+    assert t.remaining_ms < t.duration_ms
+    t.reset()
+    assert t.phase is .Idle
+    assert t.remaining_ms == 25 * 60 * 1000
+    assert t.duration_ms == 25 * 60 * 1000
+    assert t.anchor_ms == 0
+    assert !t.shows_in_pill()
+    t.tick(20000)
+    assert t.remaining_ms == 25 * 60 * 1000
+}
+
+test "pause across a simulated sleep leaves remaining unchanged" {
+    let t = island.timer.fresh()
+    t.start(1000)
+    t.tick(4000)
+    t.pause(4000)
+    let left = t.remaining_ms
+    // Monotonic time is frozen in sleep; a later tick must still ignore it.
+    t.tick(4000)
+    t.catch_up(4000, 8 * 60 * 60 * 1000, 0)
+    t.apply_sleep_gap(8 * 60 * 60 * 1000, 4000)
+    assert t.phase is .Paused
+    assert t.remaining_ms == left
+    t.tick(4000 + 8 * 60 * 60 * 1000)
+    assert t.remaining_ms == left
+}
+
+test "running timer subtracts a simulated sleep gap" {
+    let t = island.timer.fresh()
+    t.start(0)
+    t.tick(1000)
+    let before = t.remaining_ms
+    // 60s wall, 100ms monotonic: sleep gap is 59900ms after the 2s slack test.
+    let wall_delta: i64 = 60000
+    let mono_delta: u64 = 100
+    let gap = island.timer.sleep_gap_ms(wall_delta, mono_delta)
+    assert gap == 59900
+    t.catch_up(1100, wall_delta, mono_delta)
+    assert t.phase is .Running
+    assert t.remaining_ms == before - 100 - 59900
+    t.tick(1600)
+    assert t.remaining_ms == before - 100 - 59900 - 500
+}
+
+test "sleep gap that covers remaining time finishes the timer" {
+    let t = island.timer.with_duration(5)
+    t.start(0)
+    t.tick(1000)
+    t.catch_up(1100, 10000, 100)
+    assert t.phase is .Done
+    assert t.remaining_ms == 0
+}
+
+test "sleep gap slack ignores ordinary scheduling jitter" {
+    assert island.timer.sleep_gap_ms(250, 250) == 0
+    assert island.timer.sleep_gap_ms(2250, 250) == 0
+    assert island.timer.sleep_gap_ms(2251, 250) == 2001
+    assert island.timer.sleep_gap_ms(0, 250) == 0
+}
+
+test "clock moved backward does not add time" {
+    let t = island.timer.fresh()
+    t.start(5000)
+    t.tick(6500)
+    let left = t.remaining_ms
+    t.tick(4000)
+    assert t.phase is .Running
+    assert t.remaining_ms == left
+    t.tick(5000)
+    assert t.remaining_ms == left
+    t.tick(6500)
+    assert t.remaining_ms == left
+    assert island.timer.sleep_gap_ms(-1, 250) == 0
+    assert island.timer.sleep_gap_ms(-3600000, 0) == 0
+    t.catch_up(6500, -5000, 0)
+    assert t.remaining_ms == left
+}
+
+test "time zone change does not matter for monotonic countdown or utc wall" {
+    let t = island.timer.fresh()
+    t.start(1000)
+    t.tick(3500)
+    let left = t.remaining_ms
+    // A zone change moves local civil time, not UTC wall or the monotonic clock.
+    // Equal UTC and monotonic deltas are ordinary awake time, not a sleep gap.
+    assert island.timer.sleep_gap_ms(2500, 2500) == 0
+    assert island.timer.sleep_gap_ms(500, 500) == 0
+    t.catch_up(6000, 2500, 2500)
+    assert t.remaining_ms == left - 2500
+    // Countdown uses only the monotonic now_ms argument.
+    t.tick(7000)
+    assert t.remaining_ms == left - 3500
+}
+
+test "decode rejects garbage and clamps remaining above duration" {
+    assert island.timer.decode("").is_none()
+    assert island.timer.decode("garbage").is_none()
+    assert island.timer.decode("idle").is_none()
+    assert island.timer.decode("idle\t1000").is_none()
+    assert island.timer.decode("idle\tabc\t1500000").is_none()
+    assert island.timer.decode("idle\t1000\txyz").is_none()
+    assert island.timer.decode("idle\t-1\t1500000").is_none()
+    assert island.timer.decode("running\t1000\t0").is_none()
+    assert island.timer.decode("nope\t1000\t1500000").is_none()
+    assert island.timer.decode("IDLE\t1000\t1500000").is_none()
+    assert island.timer.decode("idle 1000 1500000").is_none()
+
+    let .Some(clamped) = island.timer.decode("paused\t9000\t1000") else {
+        assert false
+        return
+    }
+    assert clamped.phase is .Paused
+    assert clamped.duration_ms == 1000
+    assert clamped.remaining_ms == 1000
+
+    let .Some(over) = island.timer.decode("running\t999999\t2500") else {
+        assert false
+        return
+    }
+    assert over.phase is .Paused
+    assert over.remaining_ms == 2500
+}
+
+test "restart restore of running becomes paused" {
+    let t = island.timer.fresh()
+    t.start(1000)
+    t.tick(4500)
+    let saved = island.timer.encode(t)
+    assert saved.starts_with("running\t")
+    let .Some(restored) = island.timer.decode(saved) else {
+        assert false
+        return
+    }
+    assert restored.phase is .Paused
+    assert restored.remaining_ms == t.remaining_ms
+    assert restored.duration_ms == t.duration_ms
+    restored.tick(90000)
+    restored.catch_up(90000, 60000, 100)
+    assert restored.phase is .Paused
+    assert restored.remaining_ms == t.remaining_ms
+    restored.start(100000)
+    restored.tick(101000)
+    assert restored.phase is .Running
+    assert restored.remaining_ms == t.remaining_ms - 1000
+}
+
+test "encode decode round trip keeps paused idle and done" {
+    let idle = island.timer.fresh()
+    let .Some(idle_back) = island.timer.decode(island.timer.encode(idle)) else {
+        assert false
+        return
+    }
+    assert idle_back.phase is .Idle
+    assert idle_back.remaining_ms == idle.remaining_ms
+
+    let paused = island.timer.fresh()
+    paused.start(0)
+    paused.tick(1200)
+    paused.pause(1200)
+    let .Some(paused_back) = island.timer.decode(island.timer.encode(paused)) else {
+        assert false
+        return
+    }
+    assert paused_back.phase is .Paused
+    assert paused_back.remaining_ms == paused.remaining_ms
+
+    let done = island.timer.with_duration(1)
+    done.start(0)
+    done.tick(1000)
+    let .Some(done_back) = island.timer.decode(island.timer.encode(done)) else {
+        assert false
+        return
+    }
+    assert done_back.phase is .Done
+    assert done_back.remaining_ms == 0
+}
+
+test "format stays width-stable across the default range" {
+    assert island.timer.format_mmss(0) == "00:00"
+    assert island.timer.format_mmss(1) == "00:01"
+    assert island.timer.format_mmss(999) == "00:01"
+    assert island.timer.format_mmss(1000) == "00:01"
+    assert island.timer.format_mmss(1001) == "00:02"
+    let secs: u64 = 0
+    while secs <= 25 * 60 {
+        let text = island.timer.format_mmss(secs * 1000)
+        assert text.len() == 5
+        assert text.byte(2) == 58
+        secs += 1
+    }
+    let ms: u64 = 0
+    while ms <= 25 * 60 * 1000 {
+        assert island.timer.format_mmss(ms).len() == 5
+        ms += 250
+    }
+    assert island.timer.format_mmss(9 * 60 * 1000 + 5000) == "09:05"
+    assert island.timer.format_mmss(10 * 60 * 1000) == "10:00"
+    assert island.timer.format_mmss(25 * 60 * 1000) == "25:00"
+}

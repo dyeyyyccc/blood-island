@@ -1,0 +1,399 @@
+namespace island.music
+
+@derive(Copy, Eq, Show)
+pub enum Status {
+    NotInstalled
+    NotRunning
+    Stopped
+    Playing
+    Paused
+    Denied
+    Error
+}
+
+pub struct NowPlaying {
+    pub status: island.music.Status
+    pub title: str
+    pub artist: str
+    pub detail: str
+    pub position_ms: u64
+    pub duration_ms: u64
+    pub artwork_path: str
+}
+
+pub fn idle(status: island.music.Status, detail: str) -> island.music.NowPlaying {
+    island.music.NowPlaying {
+        status
+        title: ""
+        artist: ""
+        detail: detail.clone()
+        position_ms: 0
+        duration_ms: 0
+        artwork_path: ""
+    }
+}
+
+pub fn track(status: island.music.Status, title: str, artist: str) -> island.music.NowPlaying {
+    island.music.NowPlaying {
+        status
+        title: title.clone()
+        artist: artist.clone()
+        detail: ""
+        position_ms: 0
+        duration_ms: 0
+        artwork_path: ""
+    }
+}
+
+/// Strip leading and trailing spaces without eating protocol tabs.
+fn trim_spaces(text: str) -> str {
+    let start: u64 = 0
+    while start < text.len() && text.byte(start) == 32 { start += 1 }
+    let end = text.len()
+    while end > start && text.byte(end - 1) == 32 { end -= 1 }
+    if start == 0 && end == text.len() { return text.clone() }
+    text[start..end].clone()
+}
+
+/// Collapse a scanner payload to one protocol line. Field tabs stay separators.
+pub fn one_line(text: str) -> str {
+    let flat = text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+    island.music.trim_spaces(flat)
+}
+
+pub fn looks_denied(text: str) -> bool {
+    let line = text.trim()
+    if line == "denied" { return true }
+    if line.starts_with("playing\t") || line.starts_with("paused\t") { return false }
+    if line.contains("-1743") { return true }
+    if line.contains("Not authorized to send Apple events") { return true }
+    if line.contains("not authorized to send Apple events") { return true }
+    false
+}
+
+pub fn looks_not_running(text: str) -> bool {
+    let line = text.trim()
+    if line == "not_running" { return true }
+    if line.starts_with("playing\t") || line.starts_with("paused\t") { return false }
+    if line.contains("(-600)") || line.contains("(-609)") { return true }
+    if line.contains("Application isn't running") { return true }
+    if line.contains("Application is not running") { return true }
+    false
+}
+
+/// Turn osascript stdout/stderr into one protocol line. Never invents a track.
+pub fn reply_from_osascript(stdout: str, stderr: str, timed_out: bool, fallback: str) -> str {
+    if timed_out { return fallback.clone() }
+    let line = island.music.one_line(stdout)
+    let err = island.music.one_line(stderr)
+    if line == "denied" || island.music.looks_denied(err) || (line.starts_with("error:") && island.music.looks_denied(line)) {
+        return "denied"
+    }
+    if line == "not_installed" || line == "not_running" || line == "stopped" || line == "denied" { return line }
+    if line.starts_with("error:") {
+        if island.music.looks_not_running(line) { return "not_running" }
+        if island.music.looks_denied(line) { return "denied" }
+        return line
+    }
+    if line == "not_running" || (line.is_empty() && island.music.looks_not_running(err)) {
+        return "not_running"
+    }
+    if line.is_empty() {
+        if !err.is_empty() {
+            let detail = island.music.clean_field(err)
+            if detail.is_empty() { return fallback.clone() }
+            let out: str = "error:"
+            out.push(detail)
+            return out
+        }
+        return fallback.clone()
+    }
+    let parsed = island.music.parse_scan(line)
+    if parsed.status is .Playing | .Paused | .Stopped | .NotRunning | .NotInstalled | .Denied {
+        return island.music.encode_scan(parsed)
+    }
+    if parsed.status is .Error {
+        if line.starts_with("playing") || line.starts_with("paused") {
+            return "error:unreadable Music reply"
+        }
+        if !parsed.detail.is_empty() && parsed.detail != "unreadable Music reply" && parsed.detail != "empty Music reply" {
+            let out: str = "error:"
+            out.push(parsed.detail)
+            return out
+        }
+        return "error:unreadable Music reply"
+    }
+    fallback.clone()
+}
+
+pub fn encode_scan(m: island.music.NowPlaying) -> str {
+    match m.status {
+        .NotInstalled => "not_installed"
+        .NotRunning => "not_running"
+        .Stopped => "stopped"
+        .Denied => "denied"
+        .Error => {
+            let detail = if m.detail.is_empty() { "Music query failed" } else { m.detail.clone() }
+            let out: str = "error:"
+            out.push(island.music.clean_field(detail))
+            out
+        }
+        .Playing => island.music.encode_track("playing", m)
+        .Paused => island.music.encode_track("paused", m)
+    }
+}
+
+fn encode_track(state: str, m: island.music.NowPlaying) -> str {
+    let out: str = ""
+    out.push(state)
+    out.push("\t")
+    out.push(island.music.clean_field(m.title))
+    out.push("\t")
+    out.push(island.music.clean_field(m.artist))
+    if m.position_ms == 0 && m.duration_ms == 0 && m.artwork_path.is_empty() { return out }
+    out.push("\t")
+    std.text.push_u64(mut out, m.position_ms)
+    out.push("\t")
+    std.text.push_u64(mut out, m.duration_ms)
+    if m.artwork_path.is_empty() { return out }
+    out.push("\t")
+    out.push(island.music.clean_path(m.artwork_path))
+    out
+}
+
+fn parse_ms(text: str) -> u64 {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { return 0 }
+    std.num.parse_u64(trimmed) catch {
+        std.Malformed { .. } => 0
+        std.Overflow { .. } => 0
+    }
+}
+
+/// Parse the scanner's line protocol. The live scanner never invents a track.
+/// Extra tab fields after artist are optional: position_ms, duration_ms, artwork path.
+pub fn parse_scan(text: str) -> island.music.NowPlaying {
+    let line = island.music.one_line(text)
+    if line.is_empty() { return island.music.idle(.Error, "empty Music reply") }
+    if line == "denied" || (line.starts_with("error:") && island.music.looks_denied(line)) {
+        return island.music.idle(.Denied, "Automation permission denied")
+    }
+    if line == "not_installed" { return island.music.idle(.NotInstalled, "Music is not installed") }
+    if line == "not_running" || (line.starts_with("error:") && island.music.looks_not_running(line)) {
+        return island.music.idle(.NotRunning, "Music is not running")
+    }
+    if line == "stopped" { return island.music.idle(.Stopped, "Nothing playing") }
+    if line.starts_with("error:") {
+        let detail = line[6..line.len()].trim()
+        return island.music.idle(.Error, if detail.is_empty() { "Music query failed" } else { detail.clone() })
+    }
+    let parts = line.split("\t")
+    if parts.len() < 2 { return island.music.idle(.Error, "unreadable Music reply") }
+    let state = parts[0].trim()
+    let title = island.music.clean_field(parts[1])
+    let artist = if parts.len() >= 3 { island.music.clean_field(parts[2]) } else { "" }
+    let position_ms = if parts.len() >= 4 { island.music.parse_ms(parts[3]) } else { 0 }
+    let duration_ms = if parts.len() >= 5 { island.music.parse_ms(parts[4]) } else { 0 }
+    let artwork_path = if parts.len() >= 6 { island.music.clean_path(parts[5]) } else { "" }
+    if state == "playing" || state == "fast forwarding" || state == "rewinding" {
+        let playing = island.music.track(.Playing, title, artist)
+        playing.position_ms = position_ms
+        playing.duration_ms = duration_ms
+        playing.artwork_path = artwork_path
+        return playing
+    }
+    if state == "paused" {
+        let paused = island.music.track(.Paused, title, artist)
+        paused.position_ms = position_ms
+        paused.duration_ms = duration_ms
+        paused.artwork_path = artwork_path
+        return paused
+    }
+    if state == "stopped" { return island.music.idle(.Stopped, "Nothing playing") }
+    island.music.idle(.Error, "unreadable Music reply")
+}
+
+pub fn pill_label(m: island.music.NowPlaying) -> str {
+    match m.status {
+        .Playing | .Paused => {
+            if m.title.is_empty() {
+                if m.artist.is_empty() { "Music" } else { m.artist.clone() }
+            } else if m.artist.is_empty() {
+                m.title.clone()
+            } else {
+                "${m.title} — ${m.artist}"
+            }
+        }
+        .NotInstalled => "No Music"
+        .NotRunning => "Music idle"
+        .Stopped => "Nothing playing"
+        .Denied => "Music permission"
+        .Error => "Music unavailable"
+    }
+}
+
+pub fn status_line(m: island.music.NowPlaying) -> str {
+    match m.status {
+        .Playing => island.music.pill_label(m)
+        .Paused => {
+            let base = island.music.pill_label(m)
+            "Paused · $base"
+        }
+        .NotInstalled => "Music is not installed"
+        .NotRunning => "Music is closed"
+        .Stopped => "Nothing playing"
+        .Denied => "Allow Island to control Music in System Settings → Privacy & Security → Automation"
+        .Error => if m.detail.is_empty() { "Music unavailable" } else { m.detail.clone() }
+    }
+}
+
+pub fn status_title(m: island.music.NowPlaying) -> str {
+    match m.status {
+        .Playing | .Paused => {
+            if m.title.is_empty() {
+                if m.artist.is_empty() { "Music" } else { m.artist.clone() }
+            } else {
+                m.title.clone()
+            }
+        }
+        .NotInstalled => "Music is not installed"
+        .NotRunning => "Music is closed"
+        .Stopped => "Nothing playing"
+        .Denied => "Permission needed"
+        .Error => "Music unavailable"
+    }
+}
+
+pub fn status_subtitle(m: island.music.NowPlaying) -> str {
+    match m.status {
+        .Playing => if m.artist.is_empty() { "" } else { m.artist.clone() }
+        .Paused => {
+            if m.artist.is_empty() { "Paused" } else { "Paused · ${m.artist}" }
+        }
+        .NotInstalled => "Install Music to show the current track"
+        .NotRunning => "Island never opens Music"
+        .Stopped => "Play a track in Music to see it here"
+        .Denied => "Allow Island in System Settings → Privacy & Security → Automation"
+        .Error => if m.detail.is_empty() { "Music did not respond" } else { m.detail.clone() }
+    }
+}
+
+pub fn clean_field(text: str) -> str {
+    text.replace("\t", " ").replace("\n", " ").replace("\r", " ").trim()
+}
+
+pub fn clean_path(text: str) -> str {
+    text.replace("\t", "").replace("\n", "").replace("\r", "").trim()
+}
+
+pub fn format_clock(ms: u64) -> str {
+    let total_secs = ms / 1000
+    let mins = total_secs / 60
+    let secs = total_secs % 60
+    let out: str = ""
+    std.text.push_u64(mut out, mins)
+    out.push(":")
+    if secs < 10 { out.push("0") }
+    std.text.push_u64(mut out, secs)
+    out
+}
+
+pub fn remaining_ms(m: island.music.NowPlaying) -> u64 {
+    if m.duration_ms == 0 { return 0 }
+    if m.position_ms >= m.duration_ms { return 0 }
+    m.duration_ms - m.position_ms
+}
+
+pub fn progress_frac(m: island.music.NowPlaying) -> f32 {
+    if m.duration_ms == 0 { return 0.0 }
+    let pos = if m.position_ms > m.duration_ms { m.duration_ms } else { m.position_ms }
+    pos.to_f32() / m.duration_ms.to_f32()
+}
+
+pub fn with_artwork(m: island.music.NowPlaying, path: str) -> island.music.NowPlaying {
+    island.music.NowPlaying {
+        status: m.status
+        title: m.title.clone()
+        artist: m.artist.clone()
+        detail: m.detail.clone()
+        position_ms: m.position_ms
+        duration_ms: m.duration_ms
+        artwork_path: island.music.clean_path(path)
+    }
+}
+
+/// AppleScript that talks to Music only when it is already running.
+pub fn scan_script() -> str {
+    r#"if application "Music" is not running then
+  return "not_running"
+end if
+try
+  tell application "Music"
+    set ps to player state as string
+    if ps is "stopped" then return "stopped"
+    set trackName to ""
+    set trackArtist to ""
+    set posMs to "0"
+    set durMs to "0"
+    try
+      set trackName to name of current track
+    end try
+    try
+      set trackArtist to artist of current track
+    end try
+    try
+      set posMs to ((player position) * 1000) as integer as string
+    end try
+    try
+      set durMs to ((duration of current track) * 1000) as integer as string
+    end try
+    set trackName to my flatten(trackName)
+    set trackArtist to my flatten(trackArtist)
+    if ps is "paused" then return "paused" & tab & trackName & tab & trackArtist & tab & posMs & tab & durMs
+    if ps is "playing" or ps is "fast forwarding" or ps is "rewinding" then
+      return "playing" & tab & trackName & tab & trackArtist & tab & posMs & tab & durMs
+    end if
+    return "error:unreadable player state"
+  end tell
+on error errMsg number errNum
+  if errNum is -1743 then return "denied"
+  if errNum is -600 or errNum is -609 then return "not_running"
+  if errMsg contains "isn't running" or errMsg contains "is not running" then return "not_running"
+  return "error:" & errMsg
+end try
+
+on flatten(value)
+  try
+    set textValue to value as string
+  on error
+    return ""
+  end try
+  set AppleScript's text item delimiters to {tab, return, linefeed}
+  set bits to text items of textValue
+  set AppleScript's text item delimiters to " "
+  set textValue to bits as string
+  set AppleScript's text item delimiters to ""
+  return textValue
+end flatten"#
+}
+
+/// Write current-track artwork to `dest` only when Music is already running.
+/// Returns empty when artwork cannot be read. Never launches Music.
+pub fn artwork_script(dest: str) -> str {
+    let safe = dest.replace("\\", "\\\\").replace("\"", "\\\"")
+    let out: str = "if application \"Music\" is not running then\n  return \"\"\nend if\ntry\n  tell application \"Music\"\n    if player state is stopped then return \"\"\n    try\n      set artData to raw data of artwork 1 of current track\n    on error\n      return \"\"\n    end try\n  end tell\n  set destPath to \""
+    out.push(safe)
+    out.push("\"\n  set destFile to POSIX file destPath\n  try\n    set outFile to open for access destFile with write permission\n    set eof of outFile to 0\n    write artData to outFile\n    close access outFile\n    return destPath\n  on error\n    try\n      close access destFile\n    end try\n    return \"\"\n  end try\non error errMsg number errNum\n  if errNum is -1743 then return \"\"\n  if errNum is -600 or errNum is -609 then return \"\"\n  return \"\"\nend try")
+    out
+}
+
+pub fn command_script(action: str) -> str {
+    let body = match action {
+        "playpause" => "playpause"
+        "next" => "next track"
+        "previous" => "previous track"
+        _ => "playpause"
+    }
+    let out: str = "if application \"Music\" is not running then\n  return \"not_running\"\nend if\ntry\n  tell application \"Music\" to $body\n  return \"ok\"\non error errMsg number errNum\n  if errNum is -1743 then return \"denied\"\n  if errNum is -600 or errNum is -609 then return \"not_running\"\n  if errMsg contains \"isn't running\" or errMsg contains \"is not running\" then return \"not_running\"\n  return \"error:\" & errMsg\nend try"
+    out
+}

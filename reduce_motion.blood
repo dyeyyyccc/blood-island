@@ -1,0 +1,93 @@
+namespace island.motionpref
+
+/// Short fade used when Reduce Motion is on. Matches `island.anim.FADE_SECS`.
+pub const FADE_SECS: f32 = 0.18
+
+/// Parse `defaults read` output for the macOS Reduce Motion flag.
+pub fn defaults_enabled(text: str) -> bool {
+    let trimmed = text.trim()
+    trimmed == "1" || trimmed == "true" || trimmed == "YES"
+}
+
+/// Blood's macOS host currently leaves CAP_REDUCE_MOTION unset, so Island also
+/// reads the system preference. `ISLAND_REDUCE_MOTION=1` or `0` overrides it.
+/// Call this before the first paint so the opening frame does not spring.
+pub fn enabled(host_cap: bool) -> bool needs { std.sys.Env, std.sys.Process } {
+    let on = island.motionpref.read_enabled(host_cap)
+    island.motionpref.plan(on).reduce
+}
+
+@derive(Copy)
+pub struct Plan {
+    pub reduce: bool
+    pub drip: bool
+    pub burst: bool
+    pub slides: bool
+    pub snap: bool
+    pub fade: bool
+    pub tab: f32
+    pub slide: f32
+    pub fade_mid: f32
+}
+
+/// Policy for one Reduce Motion reading. Drip, burst, and slides are off
+/// when `reduce` is true. Size snaps; contents may use the short fade.
+pub fn plan(reduce: bool) -> island.motionpref.Plan {
+    island.motionpref.Plan {
+        reduce
+        drip: island.motionpref.allows_drip(reduce)
+        burst: island.motionpref.allows_burst(reduce)
+        slides: island.motionpref.allows_slides(reduce)
+        snap: island.motionpref.snaps_size(reduce)
+        fade: island.motionpref.uses_short_fade(reduce)
+        tab: island.motionpref.tab_progress(reduce, 0.0)
+        slide: island.motionpref.slide_offset(reduce, 28.0)
+        fade_mid: island.motionpref.fade_or_instant(reduce, 0.5)
+    }
+}
+
+/// Reduce Motion drops drip, burst, and slides. Size snaps; contents may fade.
+pub fn allows_drip(reduce: bool) -> bool { !reduce }
+
+pub fn allows_burst(reduce: bool) -> bool { !reduce }
+
+pub fn allows_slides(reduce: bool) -> bool { !reduce }
+
+pub fn snaps_size(reduce: bool) -> bool { reduce }
+
+pub fn uses_short_fade(reduce: bool) -> bool { reduce }
+
+/// Tab pages jump to the destination instead of sliding.
+pub fn tab_progress(reduce: bool, live: f32) -> f32 {
+    if reduce { 1.0 } else { live }
+}
+
+/// Content travel is zero when Reduce Motion is on.
+pub fn slide_offset(reduce: bool, live: f32) -> f32 {
+    if reduce { 0.0 } else { live }
+}
+
+/// Instant change when the fade budget is exhausted; otherwise a short fade.
+pub fn fade_or_instant(reduce: bool, fade: f32) -> f32 {
+    if !reduce { return 1.0 }
+    if fade >= 1.0 { 1.0 } else if fade <= 0.0 { 0.0 } else { fade }
+}
+
+fn read_enabled(host_cap: bool) -> bool needs { std.sys.Env, std.sys.Process } {
+    let forced = std.sys.Env.var("ISLAND_REDUCE_MOTION") ?? ""
+    if forced == "1" { return true }
+    if forced == "0" { return false }
+    if host_cap { return true }
+    island.motionpref.read_defaults()
+}
+
+fn read_defaults() -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/defaults")
+    std.sys.timeout(mut cmd, 1000000000)
+    std.sys.arg(mut cmd, "read")
+    std.sys.arg(mut cmd, "com.apple.universalaccess")
+    std.sys.arg(mut cmd, "reduceMotion")
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return false }
+    if out.timed_out { return false }
+    island.motionpref.defaults_enabled(out.stdout)
+}

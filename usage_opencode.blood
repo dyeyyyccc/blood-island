@@ -1,0 +1,87 @@
+namespace island.usage
+
+/// One OpenCode message `data` blob plus the row timestamp in epoch ms.
+/// OpenCode 2 stores `type` on the table row and omits it from `data`, so a
+/// blob with `tokens` and no user marker still counts.
+pub fn opencode_message(data: str, time_created_ms: i64, today: std.time.Date, offset_s: i64) -> island.usage.Counts {
+    island.usage.opencode_row_body(data, time_created_ms, "", today, offset_s)
+}
+
+/// Same as `opencode_message`, using the `session_message.type` column when
+/// the JSON payload itself has no role or type.
+pub fn opencode_row(data: str, time_created_ms: i64, row_kind: str, today: std.time.Date, offset_s: i64) -> island.usage.Counts {
+    if row_kind.is_empty() { return island.usage.opencode_message(data, time_created_ms, today, offset_s) }
+    island.usage.opencode_row_body(data, time_created_ms, row_kind, today, offset_s)
+}
+
+priv fn opencode_row_body(data: str, time_created_ms: i64, row_kind: str, today: std.time.Date, offset_s: i64) -> island.usage.Counts {
+    let out = island.usage.zero()
+    let bytes = std.bytes.of_str(data)
+    let cur = std.json.Cursor.new(bytes)
+    if !island.usage.opencode_is_assistant(cur, row_kind) { return out }
+    let tokens = cur.opt_field("tokens") catch { std.json.Bad { .. } => .None }
+    let .Some(tok) = tokens else { return out }
+    let when_ms = island.usage.opencode_when(cur, time_created_ms)
+    let .Some(at) = island.usage.stamp_from_ms(when_ms) else { return out }
+    if !island.usage.on_day(at, today, offset_s) { return out }
+    let input = island.usage.opencode_u64(tok, "input")
+    let output = island.usage.opencode_u64(tok, "output")
+    let reasoning = island.usage.opencode_u64(tok, "reasoning")
+    let cache = tok.opt_field("cache") catch { std.json.Bad { .. } => .None }
+    let cache_read = if cache is .Some(c) { island.usage.opencode_u64(c, "read") } else { 0 }
+    let cache_write = if cache is .Some(c) { island.usage.opencode_u64(c, "write") } else { 0 }
+    let stored = island.usage.opencode_u64(tok, "total")
+    let total = if stored > 0 { stored } else { input + output + reasoning + cache_read + cache_write }
+    out.input = input
+    out.output = output + reasoning
+    out.cache_read = cache_read
+    out.cache_write = cache_write
+    out.total = total
+    out.events = 1
+    out
+}
+
+/// True when this blob is an assistant token row this parser understands.
+pub fn opencode_has_tokens(data: str, row_kind: str) -> bool {
+    let bytes = std.bytes.of_str(data)
+    let cur = std.json.Cursor.new(bytes)
+    if !island.usage.opencode_is_assistant(cur, row_kind) { return false }
+    let tokens = cur.opt_field("tokens") catch { std.json.Bad { .. } => .None }
+    let .Some(tok) = tokens else { return false }
+    island.usage.json_has_number(tok, "input") || island.usage.json_has_number(tok, "output") || island.usage.json_has_number(tok, "reasoning") || island.usage.json_has_number(tok, "total")
+}
+
+priv fn opencode_is_assistant(cur: std.json.Cursor, row_kind: str) -> bool {
+    let role = cur.opt_str("role") catch { std.json.Bad { .. } => .None }
+    let kind = cur.opt_str("type") catch { std.json.Bad { .. } => .None }
+    if role is .Some(r) && r == "user" { return false }
+    if kind is .Some(k) && k == "user" { return false }
+    if row_kind == "user" { return false }
+    if role is .Some(r) && r == "assistant" { return true }
+    if kind is .Some(k) && k == "assistant" { return true }
+    if row_kind == "assistant" { return true }
+    if !row_kind.is_empty() && row_kind != "assistant" { return false }
+    let tokens = cur.opt_field("tokens") catch { std.json.Bad { .. } => .None }
+    tokens is .Some(_) && role is .None && kind is .None
+}
+
+priv fn opencode_when(cur: std.json.Cursor, fallback_ms: i64) -> i64 {
+    let time = cur.opt_field("time") catch { std.json.Bad { .. } => .None }
+    if time is .Some(t) {
+        let created = t.opt_i64("created") catch { std.json.Bad { .. } => .None }
+        if created is .Some(ms) && ms > 0 { return ms }
+        let created_u = t.opt_u64("created") catch { std.json.Bad { .. } => .None }
+        if created_u is .Some(ms) && ms > 0 { return ms.to_i64() }
+    }
+    fallback_ms
+}
+
+priv fn opencode_u64(c: std.json.Cursor, key: str) -> u64 {
+    let v = c.opt_u64(key) catch { std.json.Bad { .. } => .None }
+    if v is .Some(n) { return n }
+    let i = c.opt_i64(key) catch { std.json.Bad { .. } => .None }
+    if i is .Some(n) && n > 0 { return n.to_u64() }
+    let f = c.opt_f64(key) catch { std.json.Bad { .. } => .None }
+    if f is .Some(x) && x > 0.0 { return x.to_u64() }
+    0
+}

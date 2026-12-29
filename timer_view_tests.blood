@@ -1,0 +1,100 @@
+namespace island.timerview
+
+test "fresh timer ring is full and labelled Focus" {
+    let t = island.timer.fresh()
+    assert island.timerview.ring_level(t) == 1.0
+    assert island.timerview.phase_label(t) == "Focus"
+    assert island.timerview.action_label(t) == "Start"
+    assert island.timerview.session_label(t) == "Focus session"
+    assert island.timerview.duration_label(t) == "25 min"
+    assert !island.timerview.presets_locked(t)
+    assert island.timer.format_mmss(t.remaining_ms) == "25:00"
+}
+
+test "running timer drains the ring and locks presets" {
+    let t = island.timer.fresh()
+    t.start(0)
+    t.tick(5 * 60 * 1000)
+    let level = island.timerview.ring_level(t)
+    assert level > 0.79
+    assert level < 0.81
+    assert island.timerview.presets_locked(t)
+    assert island.timerview.action_label(t) == "Pause"
+    assert island.timerview.phase_label(t) == "Focus"
+    assert island.timer.format_mmss(t.remaining_ms) == "20:00"
+}
+
+test "done state shows 00:00 and Done" {
+    let t = island.timer.fresh()
+    t.start(0)
+    t.tick(25 * 60 * 1000)
+    assert t.phase is .Done
+    assert island.timer.format_mmss(t.remaining_ms) == "00:00"
+    assert island.timerview.display_secs(0) == 0
+    assert island.timerview.ring_level(t) == 0.0
+    assert island.timerview.phase_label(t) == "Done"
+    assert island.timerview.session_label(t) == "Session complete"
+    assert island.timerview.action_label(t) == "Start"
+    assert !island.timerview.presets_locked(t)
+}
+
+test "paused timer keeps Pause label off and Start ready" {
+    let t = island.timer.fresh()
+    t.start(0)
+    t.tick(1500)
+    t.pause(1500)
+    assert t.phase is .Paused
+    assert island.timerview.phase_label(t) == "Paused"
+    assert island.timerview.action_label(t) == "Start"
+    assert island.timerview.session_label(t) == "Focus session · paused"
+    assert !island.timerview.presets_locked(t)
+}
+
+test "mm:ss glyphs stay five columns wide" {
+    let text = island.timer.format_mmss(25 * 60 * 1000)
+    assert text.len() == 5
+    assert island.timerview.glyph_at(text, 0) == "2"
+    assert island.timerview.glyph_at(text, 1) == "5"
+    assert island.timerview.glyph_at(text, 2) == ":"
+    assert island.timerview.glyph_at(text, 3) == "0"
+    assert island.timerview.glyph_at(text, 4) == "0"
+    let done = island.timer.format_mmss(0)
+    assert done == "00:00"
+    assert island.timerview.glyph_at(done, 2) == ":"
+}
+
+test "roll progress is settled at rest and mid-flight after a tick" {
+    assert island.timerview.roll_progress(1500.0, 1500) == 1.0
+    assert island.timerview.roll_progress(1499.0, 1499) == 1.0
+    let mid = island.timerview.roll_progress(1499.4, 1499)
+    assert mid > 0.5
+    assert mid < 0.7
+    assert island.timerview.roll_progress(1499.0, 1499) == 1.0
+    // A skip of more than one second snaps instead of spinning through digits.
+    assert island.timerview.roll_progress(1490.0, 1480) == 1.0
+}
+
+test "the done burst stays inside the ring canvas" {
+    assert island.timerview.burst_reach(1.0) < island.timerview.RING_CANVAS * 0.5
+    assert island.timerview.RING_CANVAS > island.timerview.RING_PT
+}
+
+test "burst is hidden under Reduce Motion and while idle" {
+    assert !island.timerview.burst_visible(0.4, true)
+    assert !island.timerview.burst_visible(0.0, false)
+    assert !island.timerview.burst_visible(1.0, false)
+    assert island.timerview.burst_visible(0.35, false)
+    assert island.timerview.burst_progress(-0.2) == 0.0
+    assert island.timerview.burst_progress(1.4) == 1.0
+}
+
+test "display seconds match format_mmss rounding" {
+    assert island.timerview.display_secs(0) == 0
+    assert island.timerview.display_secs(1) == 1
+    assert island.timerview.display_secs(1000) == 1
+    assert island.timerview.display_secs(1001) == 2
+    assert island.timerview.display_secs(25 * 60 * 1000) == 25 * 60
+    assert island.timer.format_mmss(1499000) == "24:59"
+    assert island.timerview.display_secs(1499000) == 1499
+    assert island.timer.format_mmss(1499001) == "25:00"
+}

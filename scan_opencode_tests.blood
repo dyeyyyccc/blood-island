@@ -1,0 +1,237 @@
+namespace island.scan
+
+fn scan_opencode_day() -> std.time.Date {
+    std.time.parse_date("2026-04-08") catch { std.Malformed { .. } => std.time.civil_from_days(0) }
+}
+
+fn scan_opencode_roots(home: str, db: str) -> island.scan.Roots {
+    island.scan.Roots {
+        home: home.clone()
+        claude_dir: std.path.join(home, "no-claude")
+        codex_dir: std.path.join(home, "no-codex")
+        gemini_dir: std.path.join(home, "no-gemini")
+        opencode_db: db.clone()
+        cursor_support: std.path.join(home, "no-cursor")
+        cursor_home: std.path.join(home, "no-cursor-home")
+    }
+}
+
+fn scan_opencode_insert(mut db: bsqlite.Database, table: str, id: str, created: i64, data: str, kind: str) -> bool needs { std.sys.Fs } {
+    let sql: str = "INSERT INTO "
+    sql.push(table)
+    if kind.is_empty() {
+        sql.push(" (id, session_id, time_created, data) VALUES ('")
+    } else {
+        sql.push(" (id, session_id, type, seq, time_created, time_updated, data) VALUES ('")
+    }
+    sql.push(id)
+    sql.push("', 'ses_synth', ")
+    if !kind.is_empty() {
+        sql.push("'")
+        sql.push(kind)
+        sql.push("', 1, ")
+    }
+    std.text.push_i64(mut sql, created)
+    if !kind.is_empty() {
+        sql.push(", ")
+        std.text.push_i64(mut sql, created)
+    }
+    sql.push(", '")
+    sql.push(data.trim())
+    sql.push("')")
+    let wrote = try {
+        db.exec(sql)?
+        true
+    } catch {
+        bsqlite.Error.Io | bsqlite.Error.Truncated | bsqlite.Error.Corrupt | bsqlite.Error.InvalidHeader | bsqlite.Error.Unsupported | bsqlite.Error.Sql { .. } | bsqlite.Error.NotFound | bsqlite.Error.Usage | bsqlite.Error.Ambiguous | bsqlite.Error.IntegerOverflow | bsqlite.Error.ResourceLimit | bsqlite.Error.Full | bsqlite.Error.BrokenPipe | bsqlite.Error.Busy | bsqlite.Error.Constraint | bsqlite.Error.Mismatch | bsqlite.Error.Transaction => false
+    }
+    wrote
+}
+
+test "opencode missing tool is not installed" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-opencode-missing")?
+        defer tmp.close_quiet()
+        let roots = scan_opencode_roots(tmp.path(), tmp.join("missing.db")?)
+        let reading = island.scan.scan_opencode(roots, scan_opencode_day(), 0)
+        if island.scan.on_path("opencode") {
+            assert reading.status is .Unavailable
+        } else {
+            assert reading.status is .NotInstalled
+        }
+        assert reading.counts.total == 0
+    }
+}
+
+test "opencode empty database is unavailable rather than zero" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-opencode-empty")?
+        defer tmp.close_quiet()
+        let db_path = tmp.join("opencode.db")?
+        let db = bsqlite.Database.open_rw(db_path)?
+        defer db.close()
+        db.exec("CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)")?
+        let roots = scan_opencode_roots(tmp.path(), db_path)
+        let reading = island.scan.scan_opencode(roots, scan_opencode_day(), 0)
+        assert reading.status is .Unavailable
+        assert reading.counts.total == 0
+    }
+}
+
+test "opencode v2 session_message tokens win over message and ignore session totals" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-opencode-v2")?
+        defer tmp.close_quiet()
+        let db_path = tmp.join("opencode.db")?
+        let db = bsqlite.Database.open_rw(db_path)?
+        defer db.close()
+        db.exec("CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT)")?
+        db.exec("CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)")?
+        db.exec("CREATE TABLE session_v2 (id TEXT, tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER)")?
+        db.exec("CREATE TABLE credential (id TEXT, value TEXT)")?
+        db.exec("INSERT INTO session_v2 VALUES ('ses_synth', 999999, 999999, 0, 0, 0)")?
+        db.exec("INSERT INTO credential VALUES ('cred_synth', 'SECRET_SHOULD_NOT_BE_READ')")?
+        let v2 = std.sys.Fs.read_text("fixtures/opencode-v2-message.json")?
+        let legacy = std.sys.Fs.read_text("fixtures/opencode-message.json")?
+        let user = std.sys.Fs.read_text("fixtures/opencode-user.json")?
+        assert scan_opencode_insert(mut db, "session_message", "msg_v2", 1775649660000, v2, "assistant")
+        assert scan_opencode_insert(mut db, "session_message", "msg_user", 1775649660000, user, "user")
+        let older: str = "{\"role\":\"assistant\",\"tokens\":{\"total\":9,\"input\":4,\"output\":5,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}},\"time\":{\"created\":1775649660000}}"
+        assert scan_opencode_insert(mut db, "message", "msg_legacy", 1775649660000, older, "")
+        let roots = scan_opencode_roots(tmp.path(), db_path)
+        let reading = island.scan.scan_opencode(roots, scan_opencode_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 80
+        assert reading.counts.input == 20
+        let _ = legacy
+    }
+}
+
+test "opencode falls back to message when session_message has no token rows" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-opencode-fallback")?
+        defer tmp.close_quiet()
+        let db_path = tmp.join("opencode.db")?
+        let db = bsqlite.Database.open_rw(db_path)?
+        defer db.close()
+        db.exec("CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT)")?
+        db.exec("CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)")?
+        let user = std.sys.Fs.read_text("fixtures/opencode-user.json")?
+        let data = std.sys.Fs.read_text("fixtures/opencode-message.json")?
+        assert scan_opencode_insert(mut db, "session_message", "msg_user", 1775649660000, user, "user")
+        assert scan_opencode_insert(mut db, "message", "msg_legacy", 1775649660000, data, "")
+        let roots = scan_opencode_roots(tmp.path(), db_path)
+        let reading = island.scan.scan_opencode(roots, scan_opencode_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 80
+    }
+}
+
+test "opencode wal database remains readable while a writer is open" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-opencode-wal")?
+        defer tmp.close_quiet()
+        let db_path = tmp.join("opencode.db")?
+        let writer = bsqlite.Database.open_rw(db_path)?
+        defer writer.close()
+        writer.exec("PRAGMA journal_mode=WAL")?
+        writer.exec("PRAGMA wal_autocheckpoint=0")?
+        writer.exec("CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)")?
+        let data = std.sys.Fs.read_text("fixtures/opencode-message.json")?
+        assert scan_opencode_insert(mut writer, "message", "msg_wal", 1775649660000, data, "")
+        let roots = scan_opencode_roots(tmp.path(), db_path)
+        let reading = island.scan.scan_opencode(roots, scan_opencode_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 80
+        assert std.sys.Fs.exists(tmp.join("opencode.db-wal")?)?
+    }
+}
+
+test "opencode unknown format is unavailable rather than zero" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-opencode-unknown")?
+        defer tmp.close_quiet()
+        let db_path = tmp.join("opencode.db")?
+        let db = bsqlite.Database.open_rw(db_path)?
+        defer db.close()
+        db.exec("CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)")?
+        let unknown = std.sys.Fs.read_text("fixtures/opencode-unknown.json")?
+        assert scan_opencode_insert(mut db, "message", "msg_unknown", 1775649660000, unknown, "")
+        let roots = scan_opencode_roots(tmp.path(), db_path)
+        let reading = island.scan.scan_opencode(roots, scan_opencode_day(), 0)
+        assert reading.status is .Unavailable
+        assert reading.counts.total == 0
+    }
+}
+
+test "opencode malformed rows are skipped and duplicate ids count once" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-opencode-dup")?
+        defer tmp.close_quiet()
+        let db_path = tmp.join("opencode.db")?
+        let db = bsqlite.Database.open_rw(db_path)?
+        defer db.close()
+        db.exec("CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)")?
+        let data = std.sys.Fs.read_text("fixtures/opencode-message.json")?
+        assert scan_opencode_insert(mut db, "message", "msg_ok", 1775649660000, data, "")
+        assert scan_opencode_insert(mut db, "message", "msg_ok", 1775649660000, data, "")
+        db.exec("INSERT INTO message (id, session_id, time_created, data) VALUES ('msg_bad', 'ses_synth', 1775649660000, '{not json')")?
+        let roots = scan_opencode_roots(tmp.path(), db_path)
+        let reading = island.scan.scan_opencode(roots, scan_opencode_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 80
+        assert reading.counts.events == 1
+    }
+}
+
+test "opencode text timestamps still count for the local day" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-opencode-text-time")?
+        defer tmp.close_quiet()
+        let db_path = tmp.join("opencode.db")?
+        let db = bsqlite.Database.open_rw(db_path)?
+        defer db.close()
+        db.exec("CREATE TABLE message (id TEXT, session_id TEXT, time_created TEXT, data TEXT)")?
+        let data = std.sys.Fs.read_text("fixtures/opencode-message.json")?
+        let sql: str = "INSERT INTO message (id, session_id, time_created, data) VALUES ('msg_text', 'ses_synth', '1775649660000', '"
+        sql.push(data.trim())
+        sql.push("')")
+        db.exec(sql)?
+        let roots = scan_opencode_roots(tmp.path(), db_path)
+        let reading = island.scan.scan_opencode(roots, scan_opencode_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 80
+    }
+}
+
+test "opencode corrupt database is unavailable" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-opencode-corrupt")?
+        defer tmp.close_quiet()
+        let db_path = tmp.join("opencode.db")?
+        std.sys.write_text(db_path, "this is not sqlite")?
+        let roots = scan_opencode_roots(tmp.path(), db_path)
+        let reading = island.scan.scan_opencode(roots, scan_opencode_day(), 0)
+        assert reading.status is .Unavailable
+        assert reading.counts.total == 0
+    }
+}
+
+test "opencode yesterday messages do not become today's lifetime total" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-opencode-yesterday")?
+        defer tmp.close_quiet()
+        let db_path = tmp.join("opencode.db")?
+        let db = bsqlite.Database.open_rw(db_path)?
+        defer db.close()
+        db.exec("CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)")?
+        db.exec("CREATE TABLE session (id TEXT, tokens_input INTEGER, tokens_output INTEGER)")?
+        db.exec("INSERT INTO session VALUES ('ses_synth', 5000, 5000)")?
+        let old = std.sys.Fs.read_text("fixtures/opencode-yesterday.json")?
+        assert scan_opencode_insert(mut db, "message", "msg_old", 1775563260000, old, "")
+        let roots = scan_opencode_roots(tmp.path(), db_path)
+        let reading = island.scan.scan_opencode(roots, scan_opencode_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 0
+    }
+}

@@ -1,0 +1,5 @@
+{"sessionId":"synth-malformed","projectHash":"synth","startTime":"2026-04-08T12:00:00.000Z"}
+{"id":"m1","timestamp":"2026-04-08T12:01:00.000Z","type":"gemini","tokens":{"input":11,"output":3,"cached":2,"thoughts":1,"tool":0,"total":15}}
+not json at all
+{"id":"m2","timestamp":"2026-04-08T12:02:00.000Z","type":"gemini","tokens":{"input":
+{"id":"m3","timestamp":"2026-04-08T12:03:00.000Z","type":"gemini","tokens":{"input":7,"output":1,"cached":0,"thoughts":0,"tool":0,"total":8}}

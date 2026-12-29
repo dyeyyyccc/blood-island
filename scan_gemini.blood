@@ -1,0 +1,49 @@
+namespace island.scan
+
+pub fn scan_gemini(roots: island.scan.Roots, today: std.time.Date, offset_s: i64) -> island.usage.Reading needs { std.sys.Env, std.sys.Fs } {
+    let tmp = std.path.join(roots.gemini_dir, "tmp")
+    let installed = island.scan.dir_exists(tmp) || island.scan.dir_exists(roots.gemini_dir) || island.scan.on_path("gemini")
+    if !installed {
+        return island.usage.reading("Gemini CLI", .NotInstalled, island.usage.zero(), "Gemini CLI is not installed")
+    }
+    if !island.scan.dir_exists(tmp) {
+        return island.usage.reading("Gemini CLI", .Ready, island.usage.zero(), "no session logs yet")
+    }
+    let acc = island.usage.gemini_acc()
+    let json = island.scan.collect_named(tmp, "session-", ".json", 0)
+    let jsonl = island.scan.collect_named(tmp, "session-", ".jsonl", 0)
+    let saw = false
+    let blocked = false
+    let nonempty = false
+    island.scan.add_gemini_files(json, mut acc, mut saw, mut blocked, mut nonempty)
+    island.scan.add_gemini_files(jsonl, mut acc, mut saw, mut blocked, mut nonempty)
+    let counts = island.usage.gemini_acc_counts(acc, today, offset_s)
+    if json.len() + jsonl.len() == 1 && !blocked {
+        let only = if json.len() == 1 { json[0].clone() } else { jsonl[0].clone() }
+        match island.scan.read_log(only) {
+            .Body(body) => {
+                let single = island.usage.gemini_session(body, today, offset_s)
+                return island.scan.finish_reading("Gemini CLI", single, saw, blocked, nonempty, "local chat logs")
+            }
+            .Gone => {}
+            .Unreadable => {}
+        }
+    }
+    island.scan.finish_reading("Gemini CLI", counts, saw, blocked, nonempty, "local chat logs")
+}
+
+fn add_gemini_files(files: Vec<str>, mut acc: island.usage.GeminiAcc, mut saw: bool, mut blocked: bool, mut nonempty: bool) needs { std.sys.Fs } {
+    for path in files {
+        match island.scan.read_log(path) {
+            .Body(body) => {
+                if body.trim().is_empty() { continue }
+                nonempty = true
+                if island.usage.gemini_has_usage(body) { saw = true }
+                if island.usage.gemini_has_unreadable_tokens(body) { blocked = true }
+                island.usage.gemini_collect(body, mut acc)
+            }
+            .Gone => {}
+            .Unreadable => blocked = true
+        }
+    }
+}

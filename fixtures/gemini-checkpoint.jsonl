@@ -1,0 +1,7 @@
+{"sessionId":"synth-checkpoint","projectHash":"synth","startTime":"2026-04-08T12:00:00.000Z"}
+{"id":"u1","timestamp":"2026-04-08T12:00:30.000Z","type":"user","content":"see \"messages\" please"}
+{"$set":{"messages":[{"id":"c1","timestamp":"2026-04-08T12:01:00.000Z","type":"gemini","tokens":{"input":16,"output":2,"cached":4,"thoughts":1,"tool":0,"total":19}}]}}
+{"$set":{"lastUpdated":"2026-04-08T12:01:01.000Z"}}
+{"id":"c1","timestamp":"2026-04-08T12:01:00.000Z","type":"gemini","tokens":{"input":16,"output":2,"cached":4,"thoughts":1,"tool":0,"total":19}}
+{"$patch":{"updates":[{"id":"c1","content":"later"}]}}
+{"$rewindTo":"c1"}

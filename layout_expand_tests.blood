@@ -1,0 +1,78 @@
+namespace island.layout
+
+test "expanded pill uses the open size and stays pinned to the top" {
+    let screen = island.layout.fallback_screen()
+    let place = island.layout.place(screen, 1.0)
+    assert place.pill_w == island.layout.EXPANDED_W
+    assert place.pill_h == island.layout.EXPANDED_H
+    assert place.window_w == island.layout.EXPANDED_W
+    assert place.window_h == island.layout.EXPANDED_H + island.layout.DRIP_SLACK
+    assert place.origin_y + place.window_h == screen.frame_y + screen.frame_h
+    assert place.origin_x == (screen.frame_w - place.window_w) * 0.5
+}
+
+test "place_size keeps a minimum hit target and follows spring overshoot" {
+    let screen = island.layout.fallback_screen()
+    let tiny = island.layout.place_size(screen, 10.0, 10.0)
+    assert tiny.window_w == 32.0
+    assert tiny.window_h == 10.0 + island.layout.DRIP_SLACK
+    let overshoot = island.layout.place_size(screen, 420.0, 380.0)
+    assert overshoot.window_w == 420.0
+    assert overshoot.window_h == 380.0 + island.layout.DRIP_SLACK
+    assert overshoot.origin_y + overshoot.window_h == 800.0
+}
+
+test "clamp01 and collapsed height limits" {
+    assert island.layout.clamp01(-0.2) == 0.0
+    assert island.layout.clamp01(0.4) == 0.4
+    assert island.layout.clamp01(1.7) == 1.0
+    let short_notch = island.layout.Screen {
+        frame_x: 0.0
+        frame_y: 0.0
+        frame_w: 1512.0
+        frame_h: 982.0
+        visible_x: 0.0
+        visible_y: 70.0
+        visible_w: 1512.0
+        visible_h: 874.0
+        safe_top: 20.0
+        aux_left: 656.0
+        aux_right: 656.0
+        has_notch: true
+    }
+    assert island.layout.collapsed_pill_h(short_notch) == island.layout.COLLAPSED_H
+    let tall = island.layout.Screen { safe_top: 50.0, ..short_notch }
+    assert island.layout.collapsed_pill_h(tall) == 42.0
+    let thin = island.layout.Screen { safe_top: 30.0, ..short_notch }
+    assert island.layout.collapsed_pill_h(thin) == 30.0
+}
+
+test "menu bar height is zero when the visible area reaches the frame top" {
+    let screen = island.layout.Screen {
+        frame_x: 0.0
+        frame_y: 0.0
+        frame_w: 1280.0
+        frame_h: 800.0
+        visible_x: 0.0
+        visible_y: 0.0
+        visible_w: 1280.0
+        visible_h: 800.0
+        safe_top: 0.0
+        aux_left: 0.0
+        aux_right: 0.0
+        has_notch: false
+    }
+    assert island.layout.menu_bar_h(screen) == 0.0
+    let place = island.layout.place(screen, 0.0)
+    assert place.window_h >= 28.0
+}
+
+test "mid expand interpolates between collapsed and expanded widths" {
+    let screen = island.layout.fallback_screen()
+    let mid = island.layout.place(screen, 0.5)
+    let closed = island.layout.collapsed_w(screen)
+    let expect_w = closed + (island.layout.EXPANDED_W - closed) * 0.5
+    assert mid.pill_w == expect_w
+    assert mid.pill_w > closed
+    assert mid.pill_w < island.layout.EXPANDED_W
+}

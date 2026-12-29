@@ -1,0 +1,86 @@
+namespace island.timer
+
+test "encode and decode restore a paused copy of a running timer" {
+    let t = island.timer.fresh()
+    t.start(5000)
+    t.tick(6500)
+    assert t.phase is .Running
+    let text = island.timer.encode(t)
+    let .Some(restored) = island.timer.decode(text) else {
+        assert false
+        return
+    }
+    assert restored.phase is .Paused
+    assert restored.remaining_ms == t.remaining_ms
+    assert restored.duration_ms == t.duration_ms
+    assert restored.shows_in_pill()
+}
+
+test "decode rejects short, unknown, and zero-duration records" {
+    assert island.timer.decode("") is .None
+    assert island.timer.decode("idle\t100") is .None
+    assert island.timer.decode("sleeping\t100\t200") is .None
+    assert island.timer.decode("idle\t100\t0") is .None
+    assert island.timer.decode("paused\tnope\t200") is .None
+}
+
+test "decode clamps remaining time to the saved duration" {
+    let .Some(t) = island.timer.decode("paused\t9000\t3000") else {
+        assert false
+        return
+    }
+    assert t.remaining_ms == 3000
+    assert t.duration_ms == 3000
+    assert t.phase is .Paused
+}
+
+test "idle and done records keep their phase" {
+    let .Some(idle) = island.timer.decode("idle\t1500000\t1500000") else {
+        assert false
+        return
+    }
+    assert idle.phase is .Idle
+    assert !idle.shows_in_pill()
+    let .Some(done) = island.timer.decode("done\t0\t1500000") else {
+        assert false
+        return
+    }
+    assert done.phase is .Done
+    assert done.remaining_ms == 0
+    assert done.shows_in_pill()
+}
+
+test "sleep gap ignores small skew and a backward wall clock" {
+    assert island.timer.sleep_gap_ms(0, 16) == 0
+    assert island.timer.sleep_gap_ms(-50, 16) == 0
+    assert island.timer.sleep_gap_ms(1500, 16) == 0
+    assert island.timer.sleep_gap_ms(2016, 16) == 0
+    assert island.timer.sleep_gap_ms(5000, 16) == 4984
+}
+
+test "with_duration starts idle at the requested length" {
+    let t = island.timer.with_duration(8)
+    assert t.phase is .Idle
+    assert t.duration_ms == 8000
+    assert t.remaining_ms == 8000
+    assert island.timer.format_mmss(t.remaining_ms) == "00:08"
+}
+
+test "start from done refills the duration and pause is a no-op when idle" {
+    let t = island.timer.fresh()
+    t.pause(1000)
+    assert t.phase is .Idle
+    t.start(0)
+    t.tick(25 * 60 * 1000)
+    assert t.phase is .Done
+    t.start(30000)
+    assert t.phase is .Running
+    assert t.remaining_ms == 25 * 60 * 1000
+}
+
+test "format rounds a leftover millisecond up to the next second" {
+    assert island.timer.format_mmss(1) == "00:01"
+    assert island.timer.format_mmss(999) == "00:01"
+    assert island.timer.format_mmss(1001) == "00:02"
+    assert island.timer.format_mmss(0) == "00:00"
+}

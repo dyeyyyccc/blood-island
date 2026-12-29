@@ -1,0 +1,5 @@
+{"type":"assistant","timestamp":"2026-04-08T16:00:00.000Z","uuid":"d1","message":{"id":"msg_claude_dup","role":"assistant","usage":{"input_tokens":3,"output_tokens":5,"cache_creation_input_tokens":4,"cache_read_input_tokens":1}}}
+{"type":"assistant","timestamp":"2026-04-08T16:00:00.100Z","uuid":"d2","message":{"id":"msg_claude_dup","role":"assistant","usage":{"input_tokens":3,"output_tokens":5,"cache_creation_input_tokens":4,"cache_read_input_tokens":1}}}
+{"type":"assistant","timestamp":"2026-04-08T16:00:00.200Z","uuid":"d3","message":{"id":"msg_claude_dup","role":"assistant","usage":{"input_tokens":3,"output_tokens":12,"cache_creation_input_tokens":4,"cache_read_input_tokens":1}}}
+{"type":"assistant","timestamp":"2026-04-08T16:00:00.300Z","uuid":"d4","message":{"id":"msg_claude_dup","role":"assistant","usage":{"input_tokens":3,"output_tokens":7,"cache_creation_input_tokens":4,"cache_read_input_tokens":1}}}
+{"type":"assistant","timestamp":"2026-04-08T16:10:00.000Z","uuid":"d5","message":{"id":"msg_claude_other","role":"assistant","usage":{"input_tokens":1,"output_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}

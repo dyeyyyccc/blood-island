@@ -1,0 +1,79 @@
+namespace island.music
+
+test "empty and unknown scanner lines become errors" {
+    let empty = island.music.parse_scan("   ")
+    assert empty.status is .Error
+    let missing = island.music.parse_scan("not_installed")
+    assert missing.status is .NotInstalled
+    assert island.music.pill_label(missing) == "No Music"
+    let short = island.music.parse_scan("playing\tOnlyTitle")
+    assert short.status is .Playing
+    assert short.title == "OnlyTitle"
+    assert short.artist == ""
+    assert island.music.pill_label(short) == "OnlyTitle"
+    let unknown = island.music.parse_scan("scrubbing\tA\tB")
+    assert unknown.status is .Error
+    let rewinding = island.music.parse_scan("rewinding\tA\tB")
+    assert rewinding.status is .Playing
+    assert rewinding.title == "A"
+    assert rewinding.artist == "B"
+}
+
+test "playing without an artist uses the title alone" {
+    let playing = island.music.track(.Playing, "Synthetic Song", "")
+    assert playing.status is .Playing
+    assert playing.title == "Synthetic Song"
+    assert playing.artist == ""
+    assert island.music.pill_label(playing) == "Synthetic Song"
+    assert island.music.status_line(playing) == "Synthetic Song"
+}
+
+test "parse_scan keeps a trailing empty artist field" {
+    let parsed = island.music.parse_scan("playing\tSynthetic Song\t")
+    assert parsed.status is .Playing
+    assert parsed.title == "Synthetic Song"
+    assert parsed.artist == ""
+    assert island.music.pill_label(parsed) == "Synthetic Song"
+}
+
+test "paused status line and idle pill labels" {
+    let paused = island.music.parse_scan("paused\tSynthetic Song\tSynthetic Artist")
+    assert island.music.status_line(paused) == "Paused · Synthetic Song — Synthetic Artist"
+    assert island.music.pill_label(island.music.idle(.NotRunning, "Music is not running")) == "Music idle"
+    assert island.music.pill_label(island.music.idle(.Stopped, "Nothing playing")) == "Nothing playing"
+    assert island.music.pill_label(island.music.idle(.Denied, "denied")) == "Music permission"
+    assert island.music.pill_label(island.music.idle(.Error, "boom")) == "Music unavailable"
+    let blank_title = island.music.parse_scan("playing\t\tSynthetic Artist")
+    assert blank_title.status is .Playing
+    assert blank_title.title == ""
+    assert blank_title.artist == "Synthetic Artist"
+    assert island.music.pill_label(blank_title) == "Synthetic Artist"
+    let blank_both = island.music.parse_scan("playing\t\t")
+    assert blank_both.status is .Playing
+    assert island.music.pill_label(blank_both) == "Music"
+}
+
+test "clean_field strips separators and surrounding space" {
+    assert island.music.clean_field("  A\tB\nC\rD  ") == "A B C D"
+}
+
+test "command scripts cover previous, playpause, and unknown actions" {
+    let prev = island.music.command_script("previous")
+    assert prev.contains("is not running")
+    assert prev.contains("previous track")
+    assert prev.contains("-1743")
+    let toggle = island.music.command_script("playpause")
+    assert toggle.contains("playpause")
+    let fallback = island.music.command_script("launch")
+    assert fallback.contains("playpause")
+    assert !fallback.contains("launch Music")
+}
+
+test "error replies keep a detail and default when the detail is blank" {
+    let detailed = island.music.parse_scan("error:synthetic failure")
+    assert detailed.status is .Error
+    assert island.music.status_line(detailed) == "synthetic failure"
+    let blank = island.music.parse_scan("error:")
+    assert blank.status is .Error
+    assert island.music.status_line(blank) == "Music query failed"
+}

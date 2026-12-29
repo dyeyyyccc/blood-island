@@ -1,0 +1,309 @@
+namespace island.music
+
+test "parse scanner lines" {
+    let idle = island.music.parse_scan("not_running")
+    assert idle.status is .NotRunning
+    let denied = island.music.parse_scan("denied")
+    assert denied.status is .Denied
+    let stopped = island.music.parse_scan("stopped")
+    assert stopped.status is .Stopped
+    let playing = island.music.parse_scan("playing\tSynthetic Song\tSynthetic Artist")
+    assert playing.status is .Playing
+    assert playing.title == "Synthetic Song"
+    assert playing.artist == "Synthetic Artist"
+    assert island.music.pill_label(playing) == "Synthetic Song — Synthetic Artist"
+    let paused = island.music.parse_scan("paused\tSynthetic Song\tSynthetic Artist")
+    assert paused.status is .Paused
+    let bad = island.music.parse_scan("error:synthetic failure")
+    assert bad.status is .Error
+}
+
+test "scripts refuse to launch Music" {
+    let scan = island.music.scan_script()
+    assert scan.contains("is not running")
+    assert scan.contains("not_running")
+    assert scan.contains("-1743")
+    let cmd = island.music.command_script("next")
+    assert cmd.contains("is not running")
+    assert cmd.contains("next track")
+}
+
+test "not installed and not running stay idle with empty track fields" {
+    let missing = island.music.parse_scan("not_installed")
+    assert missing.status is .NotInstalled
+    assert missing.title.is_empty()
+    assert missing.artist.is_empty()
+    assert island.music.pill_label(missing) == "No Music"
+    let idle = island.music.parse_scan("not_running")
+    assert idle.status is .NotRunning
+    assert idle.title.is_empty()
+    assert idle.artist.is_empty()
+    assert island.music.status_line(idle) == "Music is closed"
+}
+
+test "quit mid-use maps to not_running on the next scan line" {
+    let during = island.music.parse_scan("error:Music got an error: Application isn't running. (-600)")
+    assert during.status is .NotRunning
+    assert during.title.is_empty()
+    let next = island.music.parse_scan("not_running")
+    assert next.status is .NotRunning
+    assert next.title.is_empty()
+    assert next.artist.is_empty()
+}
+
+test "nothing playing is stopped and invents no track" {
+    let stopped = island.music.parse_scan("stopped")
+    assert stopped.status is .Stopped
+    assert stopped.title.is_empty()
+    assert stopped.artist.is_empty()
+    assert island.music.pill_label(stopped) == "Nothing playing"
+    assert island.music.status_line(stopped) == "Nothing playing"
+}
+
+test "missing title or artist never invents a track name" {
+    let no_title = island.music.parse_scan("playing\t\tSynthetic Artist")
+    assert no_title.status is .Playing
+    assert no_title.title.is_empty()
+    assert no_title.artist == "Synthetic Artist"
+    assert island.music.pill_label(no_title) == "Synthetic Artist"
+    let no_artist = island.music.parse_scan("paused\tSynthetic Song\t")
+    assert no_artist.status is .Paused
+    assert no_artist.title == "Synthetic Song"
+    assert no_artist.artist.is_empty()
+    assert island.music.pill_label(no_artist) == "Synthetic Song"
+    let neither = island.music.parse_scan("playing\t\t")
+    assert neither.status is .Playing
+    assert neither.title.is_empty()
+    assert neither.artist.is_empty()
+    assert island.music.pill_label(neither) == "Music"
+    assert island.music.status_line(neither) == "Music"
+}
+
+test "tabs and newlines in metadata do not break the line protocol" {
+    let messy = island.music.parse_scan("playing\tSynthetic Song\nLive\tSynthetic\rArtist")
+    assert messy.status is .Playing
+    assert messy.title == "Synthetic Song Live"
+    assert messy.artist == "Synthetic Artist"
+    let cleaned = island.music.clean_field("A\tB\nC\rD")
+    assert cleaned == "A B C D"
+    let encoded = island.music.encode_scan(messy)
+    assert !encoded.contains("\n")
+    assert !encoded.contains("\r")
+    let again = island.music.parse_scan(encoded)
+    assert again.title == "Synthetic Song Live"
+    assert again.artist == "Synthetic Artist"
+    let flattened_title = island.music.clean_field("Tab\tTitle")
+    let flattened_artist = island.music.clean_field("Tab\tArtist")
+    let line: str = "playing\t"
+    line.push(flattened_title)
+    line.push("\t")
+    line.push(flattened_artist)
+    let parsed = island.music.parse_scan(line)
+    assert parsed.status is .Playing
+    assert parsed.title == "Tab Title"
+    assert parsed.artist == "Tab Artist"
+    let empty_artist = island.music.one_line("paused\tSynthetic Song\t\n")
+    assert empty_artist == "paused\tSynthetic Song\t"
+}
+
+test "very long titles and non-Latin emoji titles parse intact" {
+    let long: str = ""
+    let i: u64 = 0
+    while i < 40 {
+        long.push("LongTitle-")
+        i += 1
+    }
+    long.push("END")
+    let line: str = "playing\t"
+    line.push(long)
+    line.push("\tSynthetic Artist")
+    let parsed = island.music.parse_scan(line)
+    assert parsed.status is .Playing
+    assert parsed.title == long
+    assert parsed.title.len() == long.len()
+    assert parsed.artist == "Synthetic Artist"
+    let unicode = island.music.parse_scan("playing\t夜に駆ける 🎵\tYOASOBI ✨")
+    assert unicode.status is .Playing
+    assert unicode.title == "夜に駆ける 🎵"
+    assert unicode.artist == "YOASOBI ✨"
+    assert island.music.pill_label(unicode) == "夜に駆ける 🎵 — YOASOBI ✨"
+}
+
+test "permission denied then a later successful scan" {
+    let denied = island.music.parse_scan("denied")
+    assert denied.status is .Denied
+    assert denied.title.is_empty()
+    let from_code = island.music.parse_scan("error:Not authorized to send Apple events to Music. (-1743)")
+    assert from_code.status is .Denied
+    assert from_code.title.is_empty()
+    let later = island.music.parse_scan("playing\tSynthetic Song\tSynthetic Artist")
+    assert later.status is .Playing
+    assert later.title == "Synthetic Song"
+    assert later.artist == "Synthetic Artist"
+}
+
+test "unreadable replies become Error and never a fake track" {
+    let empty = island.music.parse_scan("")
+    assert empty.status is .Error
+    assert empty.title.is_empty()
+    assert empty.artist.is_empty()
+    let junk = island.music.parse_scan("definitely not a music line")
+    assert junk.status is .Error
+    assert junk.title.is_empty()
+    let partial = island.music.parse_scan("playing\tOnlyTitle")
+    assert partial.status is .Playing
+    assert partial.title == "OnlyTitle"
+    assert partial.artist == ""
+    let mystery = island.music.parse_scan("playing")
+    assert mystery.status is .Error
+    let blank_error = island.music.parse_scan("error:")
+    assert blank_error.status is .Error
+    assert blank_error.title.is_empty()
+}
+
+test "osascript replies normalize denial timeout and empty output" {
+    assert island.music.reply_from_osascript("", "execution error: Not authorized to send Apple events to Music. (-1743)", false, "error:Music query failed") == "denied"
+    assert island.music.reply_from_osascript("denied\n", "", false, "error:Music query failed") == "denied"
+    let timed = island.music.reply_from_osascript("playing\tFake\tTrack", "", true, "error:Music query failed")
+    assert timed == "error:Music query failed"
+    let timed_parsed = island.music.parse_scan(timed)
+    assert timed_parsed.status is .Error
+    assert timed_parsed.title.is_empty()
+    let empty = island.music.reply_from_osascript("  \n", "", false, "error:Music query failed")
+    assert empty == "error:Music query failed"
+    let empty_parsed = island.music.parse_scan(empty)
+    assert empty_parsed.status is .Error
+    assert empty_parsed.title.is_empty()
+    let junk = island.music.reply_from_osascript("hello world", "", false, "error:Music query failed")
+    assert junk.starts_with("error:")
+    assert island.music.parse_scan(junk).title.is_empty()
+}
+
+test "scripts still refuse to launch Music after command variants" {
+    let scan = island.music.scan_script()
+    assert scan.contains("application \"Music\" is not running")
+    let pause = island.music.command_script("playpause")
+    assert pause.contains("application \"Music\" is not running")
+    assert pause.contains("playpause")
+    let prev = island.music.command_script("previous")
+    assert prev.contains("previous track")
+    assert prev.contains("-1743")
+}
+
+test "osascript timeout stays 8 seconds" {
+    assert island.scan.music_osascript_timeout_ns() == 8000000000
+}
+
+@timeout(ms: 8000)
+test "hung osascript times out as Error and invents no track" {
+    provide { std.sys.Host } {
+        let reply = island.scan.run_osascript_timeout("delay 20", "error:Music query failed", 400000000)
+        assert reply == "error:Music query failed"
+        let parsed = island.music.parse_scan(reply)
+        assert parsed.status is .Error
+        assert parsed.title.is_empty()
+        assert parsed.artist.is_empty()
+    }
+}
+
+test "live scan does not launch Music and invents no track" {
+    provide { std.sys.Host } {
+        let installed = island.scan.dir_exists("/System/Applications/Music.app") || island.scan.dir_exists("/Applications/Music.app")
+        let line = island.scan.scan_music()
+        let parsed = island.music.parse_scan(line)
+        assert parsed.title != "Unknown"
+        if !installed {
+            assert line == "not_installed"
+            assert parsed.status is .NotInstalled
+            assert parsed.title.is_empty()
+        } else {
+            let cmd = std.sys.command("/usr/bin/pgrep")
+            std.sys.arg(mut cmd, "-x")
+            std.sys.arg(mut cmd, "Music")
+            let running = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => std.sys.Output { status: .Unknown, stdout: "", stderr: "", timed_out: false, elapsed_ms: 0 } }
+            let music_up = match running.status {
+                .Code { code } => code == 0 && !running.timed_out
+                .Signal { number: _ } => false
+                .Unknown => false
+            }
+            if !music_up {
+                assert line == "not_running"
+                assert parsed.status is .NotRunning
+                assert parsed.title.is_empty()
+                assert parsed.artist.is_empty()
+                let cmd_line = island.scan.music_command("next")
+                assert cmd_line == "not_running"
+            } else {
+                assert parsed.status is .Playing | .Paused | .Stopped | .Denied | .Error | .NotRunning
+                if parsed.status is .Error | .Denied | .Stopped | .NotRunning {
+                    assert parsed.title.is_empty()
+                }
+            }
+        }
+        let still = std.sys.command("/usr/bin/pgrep")
+        std.sys.arg(mut still, "-x")
+        std.sys.arg(mut still, "Music")
+        let after = std.sys.Process.run_status(still) catch { std.sys.IoError { .. } => std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "", timed_out: false, elapsed_ms: 0 } }
+        let up_after = match after.status {
+            .Code { code } => code == 0
+            .Signal { number: _ } => false
+            .Unknown => false
+        }
+        if !installed || line == "not_running" {
+            assert !up_after
+        }
+    }
+}
+
+test "legacy three-field lines still parse and extra fields stay optional" {
+    let legacy = island.music.parse_scan("playing\tSynthetic Song\tSynthetic Artist")
+    assert legacy.status is .Playing
+    assert legacy.title == "Synthetic Song"
+    assert legacy.artist == "Synthetic Artist"
+    assert legacy.position_ms == 0
+    assert legacy.duration_ms == 0
+    assert legacy.artwork_path.is_empty()
+    let timed = island.music.parse_scan("paused\tSynthetic Song\tSynthetic Artist\t84000\t213000\t/tmp/island-1/artwork.bin")
+    assert timed.status is .Paused
+    assert timed.position_ms == 84000
+    assert timed.duration_ms == 213000
+    assert timed.artwork_path == "/tmp/island-1/artwork.bin"
+    assert island.music.format_clock(timed.position_ms) == "1:24"
+    assert island.music.format_clock(island.music.remaining_ms(timed)) == "2:09"
+    let encoded = island.music.encode_scan(timed)
+    let again = island.music.parse_scan(encoded)
+    assert again.position_ms == 84000
+    assert again.duration_ms == 213000
+    assert again.artwork_path == "/tmp/island-1/artwork.bin"
+    let junk_time = island.music.parse_scan("playing\tSynthetic Song\tSynthetic Artist\tnope\t213000")
+    assert junk_time.status is .Playing
+    assert junk_time.position_ms == 0
+    assert junk_time.duration_ms == 213000
+    assert junk_time.title == "Synthetic Song"
+}
+
+test "scan and artwork scripts never launch Music" {
+    let scan = island.music.scan_script()
+    assert scan.contains("player position")
+    assert scan.contains("duration of current track")
+    assert scan.contains("application \"Music\" is not running")
+    let art = island.music.artwork_script("/tmp/island-1/artwork.bin")
+    assert art.contains("application \"Music\" is not running")
+    assert art.contains("raw data of artwork 1 of current track")
+    assert art.contains("/tmp/island-1/artwork.bin")
+    assert !art.contains("launch")
+}
+
+test "artwork destination sits beside the child output file" {
+    assert island.scan.artwork_beside("/tmp/island-9/music.txt") == "/tmp/island-9/artwork.bin"
+    assert island.scan.artwork_dest_from_args(["--scan-music", "/tmp/island-9/music.txt"]) == "/tmp/island-9/artwork.bin"
+    assert island.scan.artwork_dest_from_args(["--music", "next", "/tmp/island-9/music.txt"]) == "/tmp/island-9/artwork.bin"
+    assert island.scan.artwork_dest_from_args(["island"]).is_empty()
+}
+
+test "image magic rejects empty or invented covers" {
+    assert !island.scan.looks_like_image([])
+    assert !island.scan.looks_like_image([0, 1, 2, 3])
+    assert island.scan.looks_like_image([255, 216, 255, 224])
+    assert island.scan.looks_like_image([137, 80, 78, 71, 13, 10, 26, 10])
+}

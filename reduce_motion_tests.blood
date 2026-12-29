@@ -1,0 +1,78 @@
+namespace island.motionpref
+
+test "defaults output 1 means Reduce Motion is on" {
+    assert island.motionpref.defaults_enabled("1\n")
+    assert island.motionpref.defaults_enabled("true")
+    assert island.motionpref.defaults_enabled("YES")
+    assert !island.motionpref.defaults_enabled("0\n")
+    assert !island.motionpref.defaults_enabled("")
+    assert !island.motionpref.defaults_enabled("unset")
+    assert !island.motionpref.defaults_enabled("false")
+}
+
+test "ISLAND_REDUCE_MOTION overrides the host capability bit" {
+    provide { std.sys.Env.Test, std.sys.Process.Test } {
+        std.sys.Env.Test.set("ISLAND_REDUCE_MOTION", "1")
+        assert island.motionpref.enabled(false)
+        assert island.motionpref.enabled(true)
+        std.sys.Env.Test.set("ISLAND_REDUCE_MOTION", "0")
+        assert !island.motionpref.enabled(false)
+        assert !island.motionpref.enabled(true)
+        std.sys.Env.Test.unset("ISLAND_REDUCE_MOTION")
+        let host_on = island.motionpref.enabled(true)
+        assert host_on
+    }
+}
+
+test "Reduce Motion forbids drip, burst, and slides" {
+    assert island.motionpref.allows_drip(false)
+    assert island.motionpref.allows_burst(false)
+    assert island.motionpref.allows_slides(false)
+    assert !island.motionpref.allows_drip(true)
+    assert !island.motionpref.allows_burst(true)
+    assert !island.motionpref.allows_slides(true)
+    assert island.motionpref.snaps_size(true)
+    assert !island.motionpref.snaps_size(false)
+    assert island.motionpref.uses_short_fade(true)
+    assert !island.motionpref.uses_short_fade(false)
+}
+
+test "Reduce Motion jumps tabs and zeros slide travel" {
+    assert island.motionpref.tab_progress(true, 0.2) == 1.0
+    assert island.motionpref.tab_progress(false, 0.2) == 0.2
+    assert island.motionpref.slide_offset(true, 28.0) == 0.0
+    assert island.motionpref.slide_offset(false, 28.0) == 28.0
+}
+
+test "Reduce Motion fade is short and can finish instantly" {
+    assert island.motionpref.FADE_SECS == 0.18
+    assert island.motionpref.FADE_SECS < 0.30
+    assert island.motionpref.fade_or_instant(true, 0.0) == 0.0
+    assert island.motionpref.fade_or_instant(true, 1.0) == 1.0
+    let mid = island.motionpref.fade_or_instant(true, 0.4)
+    assert mid == 0.4
+    assert island.motionpref.fade_or_instant(false, 0.4) == 1.0
+}
+
+test "plan turns drip, burst, and slides off under Reduce Motion" {
+    let reduced = island.motionpref.plan(true)
+    assert reduced.reduce
+    assert !reduced.drip
+    assert !reduced.burst
+    assert !reduced.slides
+    assert reduced.snap
+    assert reduced.fade
+    assert reduced.tab == 1.0
+    assert reduced.slide == 0.0
+    assert reduced.fade_mid == 0.5
+    let full = island.motionpref.plan(false)
+    assert !full.reduce
+    assert full.drip
+    assert full.burst
+    assert full.slides
+    assert !full.snap
+    assert !full.fade
+    assert full.tab == 0.0
+    assert full.slide == 28.0
+    assert full.fade_mid == 1.0
+}

@@ -1,0 +1,108 @@
+namespace island.usage
+
+/// True when the text contains at least one Claude usage record this parser understands.
+pub fn claude_has_usage(text: str) -> bool {
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() { continue }
+        if island.usage.claude_line(trimmed) is .Some(_) { return true }
+    }
+    false
+}
+
+/// Claude Code JSONL. One API response is split across lines that share
+/// `message.id`; keep the copy with the largest `output_tokens`.
+pub fn claude_jsonl(text: str, today: std.time.Date, offset_s: i64) -> island.usage.Counts {
+    let best: Map<str, island.usage.ClaudeHit> = Map.new()
+    island.usage.claude_fold(mut best, text, today, offset_s)
+    island.usage.claude_sum(best)
+}
+
+/// Fold more JSONL into an existing `message.id` map so the same response in
+/// two files is not counted twice.
+priv fn claude_fold(mut best: Map<str, island.usage.ClaudeHit>, text: str, today: std.time.Date, offset_s: i64) {
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() { continue }
+        let hit = island.usage.claude_line(trimmed)
+        let .Some(h) = hit else { continue }
+        if !island.usage.on_day(h.at, today, offset_s) { continue }
+        match best.lookup(h.id) {
+            .Some(prev) => {
+                if island.usage.claude_keeps(h, prev) {
+                    best.insert(h.id.clone(), h)
+                }
+            }
+            .None => best.insert(h.id.clone(), h)
+        }
+    }
+}
+
+priv fn claude_sum(best: Map<str, island.usage.ClaudeHit>) -> island.usage.Counts {
+    let out = island.usage.zero()
+    best.for_each { _id, h =>
+        out.input += h.input
+        out.output += h.output
+        out.cache_read += h.cache_read
+        out.cache_write += h.cache_write
+        out.total += h.total
+        out.events += 1
+    }
+    out
+}
+
+struct ClaudeHit {
+    id: str
+    at: std.time.Timestamp
+    input: u64
+    output: u64
+    cache_read: u64
+    cache_write: u64
+    total: u64
+}
+
+priv fn claude_keeps(next: island.usage.ClaudeHit, prev: island.usage.ClaudeHit) -> bool {
+    if next.output > prev.output { return true }
+    if next.output < prev.output { return false }
+    next.total >= prev.total
+}
+
+priv fn claude_line(line: str) -> Option<island.usage.ClaudeHit> {
+    let bytes = std.bytes.of_str(line)
+    let cur = std.json.Cursor.new(bytes)
+    let kind = cur.opt_str("type") catch { std.json.Bad { .. } => .None }
+    let .Some(k) = kind else { return .None }
+    if k != "assistant" { return .None }
+    let stamp = cur.opt_str("timestamp") catch { std.json.Bad { .. } => .None }
+    let .Some(stamp_s) = stamp else { return .None }
+    let .Some(at) = island.usage.parse_stamp(stamp_s) else { return .None }
+    let msg = cur.opt_field("message") catch { std.json.Bad { .. } => .None }
+    let .Some(message) = msg else { return .None }
+    let usage = message.opt_field("usage") catch { std.json.Bad { .. } => .None }
+    let .Some(u) = usage else { return .None }
+    let id_msg = message.opt_str("id") catch { std.json.Bad { .. } => .None }
+    let .Some(id) = id_msg else { return .None }
+    if id.is_empty() { return .None }
+    let .Some(input) = island.usage.claude_tokens(u, "input_tokens") else { return .None }
+    let .Some(output) = island.usage.claude_tokens(u, "output_tokens") else { return .None }
+    let .Some(cache_read) = island.usage.claude_tokens(u, "cache_read_input_tokens") else { return .None }
+    let .Some(cache_write) = island.usage.claude_tokens(u, "cache_creation_input_tokens") else { return .None }
+    .Some(island.usage.ClaudeHit {
+        id
+        at
+        input
+        output
+        cache_read
+        cache_write
+        total: island.usage.claude_total(input, output, cache_read, cache_write)
+    })
+}
+
+/// Missing or null token fields are zero. A present field that is not a u64
+/// rejects the line so a bad value is never treated as a made-up count.
+priv fn claude_tokens(u: std.json.Cursor, key: str) -> Option<u64> {
+    let field = u.opt_field(key) catch { std.json.Bad { .. } => return .None }
+    let .Some(v) = field else { return .Some(0) }
+    let n = v.as_u64() catch { std.json.Bad { .. } => return .None }
+    .Some(n)
+}

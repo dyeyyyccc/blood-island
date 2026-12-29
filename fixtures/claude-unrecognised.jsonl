@@ -1,0 +1,3 @@
+{"type":"user","timestamp":"2026-04-08T13:10:50.000Z","uuid":"u-only","message":{"role":"user","content":"synthetic fixture with no assistant usage"}}
+{"type":"system","timestamp":"2026-04-08T13:10:51.000Z","uuid":"sys-only","message":{"role":"system","content":"no usage object here"}}
+{"type":"assistant","timestamp":"2026-04-08T13:10:57.123Z","uuid":"a-no-usage","message":{"id":"msg_claude_no_usage","role":"assistant","content":"assistant line without usage"}}

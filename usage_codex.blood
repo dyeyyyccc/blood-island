@@ -1,0 +1,284 @@
+namespace island.usage
+
+/// True when the text contains a Codex token record or token-count snapshot
+/// this parser can actually read. A later format that only looks similar is
+/// not treated as a zero-usage day.
+pub fn codex_has_usage(text: str) -> bool {
+    island.usage.codex_has_token_material(text)
+}
+
+/// Same check, using the local day so a lone lifetime snapshot cannot be
+/// mistaken for today's usage.
+pub fn codex_has_usage_on(text: str, today: std.time.Date, offset_s: i64, check_day: bool) -> bool {
+    if island.usage.codex_has_readable_records(text) { return true }
+    if island.usage.codex_has_records(text) { return false }
+    let saw = false
+    let unanchored_today = false
+    let snapshots: u64 = 0
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() { continue }
+        if !island.usage.codex_snapshot_readable(trimmed) { continue }
+        saw = true
+        snapshots += 1
+        let bytes = std.bytes.of_str(trimmed)
+        let cur = std.json.Cursor.new(bytes)
+        let stamp = cur.opt_str("timestamp") catch { std.json.Bad { .. } => .None }
+        let .Some(stamp_s) = stamp else { continue }
+        let .Some(at) = island.usage.parse_stamp(stamp_s) else { continue }
+        let today_hit = !check_day || island.usage.on_day(at, today, offset_s)
+        let payload = cur.opt_field("payload") catch { std.json.Bad { .. } => .None }
+        let .Some(p) = payload else { continue }
+        let info = p.opt_field("info") catch { std.json.Bad { .. } => .None }
+        let .Some(inf) = info else { continue }
+        let last = inf.opt_field("last_token_usage") catch { std.json.Bad { .. } => .None }
+        if snapshots == 1 && today_hit && last is .None { unanchored_today = true }
+        if snapshots > 1 { unanchored_today = false }
+    }
+    if !saw { return false }
+    if check_day && unanchored_today { return false }
+    true
+}
+
+/// True when the file contains token records or snapshots this build can see,
+/// even if today's share of a lifetime total cannot be known.
+pub fn codex_has_token_material(text: str) -> bool {
+    if island.usage.codex_has_records(text) { return true }
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() { continue }
+        if island.usage.codex_snapshot_readable(trimmed) { return true }
+    }
+    false
+}
+
+/// Codex rollout JSONL. Prefer `token_usage_record` and ignore `token_count`
+/// in the same file so the same tokens are not added twice. `seen` dedupes
+/// `response_id` across resumed rollouts.
+pub fn codex_jsonl(text: str, today: std.time.Date, offset_s: i64, mut seen: Set<str>) -> island.usage.Counts {
+    let has_records = island.usage.codex_has_records(text)
+    if has_records {
+        return island.usage.codex_records(text, today, offset_s, mut seen)
+    }
+    island.usage.codex_snapshots(text, today, offset_s)
+}
+
+priv fn codex_has_records(text: str) -> bool {
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() { continue }
+        let bytes = std.bytes.of_str(trimmed)
+        let cur = std.json.Cursor.new(bytes)
+        let kind = cur.opt_str("type") catch { std.json.Bad { .. } => .None }
+        if kind is .Some(k) && k == "token_usage_record" { return true }
+    }
+    false
+}
+
+priv fn codex_has_readable_records(text: str) -> bool {
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() { continue }
+        if island.usage.codex_record_readable(trimmed) { return true }
+    }
+    false
+}
+
+priv fn codex_record_readable(line: str) -> bool {
+    let bytes = std.bytes.of_str(line)
+    let cur = std.json.Cursor.new(bytes)
+    let kind = cur.opt_str("type") catch { std.json.Bad { .. } => .None }
+    if !(kind is .Some(k) && k == "token_usage_record") { return false }
+    let stamp = cur.opt_str("timestamp") catch { std.json.Bad { .. } => .None }
+    let .Some(stamp_s) = stamp else { return false }
+    if island.usage.parse_stamp(stamp_s) is .None { return false }
+    let payload = cur.opt_field("payload") catch { std.json.Bad { .. } => .None }
+    let .Some(p) = payload else { return false }
+    let rid = p.opt_str("response_id") catch { std.json.Bad { .. } => .None }
+    let .Some(response_id) = rid else { return false }
+    if response_id.is_empty() { return false }
+    let usage = p.opt_field("usage") catch { std.json.Bad { .. } => .None }
+    let .Some(u) = usage else { return false }
+    island.usage.codex_usage_object_ok(u)
+}
+
+priv fn codex_snapshot_readable(line: str) -> bool {
+    let bytes = std.bytes.of_str(line)
+    let cur = std.json.Cursor.new(bytes)
+    let kind = cur.opt_str("type") catch { std.json.Bad { .. } => .None }
+    if !(kind is .Some(k) && k == "event_msg") { return false }
+    let payload = cur.opt_field("payload") catch { std.json.Bad { .. } => .None }
+    let .Some(p) = payload else { return false }
+    let pk = p.opt_str("type") catch { std.json.Bad { .. } => .None }
+    if !(pk is .Some(t) && t == "token_count") { return false }
+    let stamp = cur.opt_str("timestamp") catch { std.json.Bad { .. } => .None }
+    let .Some(stamp_s) = stamp else { return false }
+    if island.usage.parse_stamp(stamp_s) is .None { return false }
+    let info = p.opt_field("info") catch { std.json.Bad { .. } => .None }
+    let .Some(inf) = info else { return false }
+    let totals = inf.opt_field("total_token_usage") catch { std.json.Bad { .. } => .None }
+    let last = inf.opt_field("last_token_usage") catch { std.json.Bad { .. } => .None }
+    let totals_ok = totals is .Some(tu) && island.usage.codex_usage_object_ok(tu)
+    let last_ok = last is .Some(lu) && island.usage.codex_usage_object_ok(lu)
+    totals_ok || last_ok
+}
+
+priv fn codex_records(text: str, today: std.time.Date, offset_s: i64, mut seen: Set<str>) -> island.usage.Counts {
+    let out = island.usage.zero()
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() { continue }
+        let bytes = std.bytes.of_str(trimmed)
+        let cur = std.json.Cursor.new(bytes)
+        let kind = cur.opt_str("type") catch { std.json.Bad { .. } => .None }
+        if !(kind is .Some(k) && k == "token_usage_record") { continue }
+        let stamp = cur.opt_str("timestamp") catch { std.json.Bad { .. } => .None }
+        let .Some(stamp_s) = stamp else { continue }
+        let .Some(at) = island.usage.parse_stamp(stamp_s) else { continue }
+        let payload = cur.opt_field("payload") catch { std.json.Bad { .. } => .None }
+        let .Some(p) = payload else { continue }
+        let rid = p.opt_str("response_id") catch { std.json.Bad { .. } => .None }
+        let .Some(response_id) = rid else { continue }
+        if response_id.is_empty() { continue }
+        if seen.contains(response_id) { continue }
+        let usage = p.opt_field("usage") catch { std.json.Bad { .. } => .None }
+        let .Some(u) = usage else { continue }
+        seen.insert(response_id.clone())
+        if !island.usage.on_day(at, today, offset_s) { continue }
+        let input = island.usage.codex_u64(u, "input_tokens")
+        let output = island.usage.codex_u64(u, "output_tokens")
+        let cached = island.usage.codex_u64(u, "cached_input_tokens")
+        out.input += input
+        out.output += output
+        out.cache_read += cached
+        out.total += island.usage.nested_total(input, output)
+        out.events += 1
+    }
+    out
+}
+
+/// Older Codex files only have running `total_token_usage` snapshots. Add the
+/// rise since the previous snapshot, and only when that event falls today.
+/// `cached_input_tokens` stays inside input and is not added to the total.
+priv fn codex_snapshots(text: str, today: std.time.Date, offset_s: i64) -> island.usage.Counts {
+    let out = island.usage.zero()
+    let prev_in: u64 = 0
+    let prev_out: u64 = 0
+    let prev_cache: u64 = 0
+    let prev_last_in: u64 = 0
+    let prev_last_out: u64 = 0
+    let prev_last_cache: u64 = 0
+    let have_prev = false
+    let have_last = false
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() { continue }
+        let bytes = std.bytes.of_str(trimmed)
+        let cur = std.json.Cursor.new(bytes)
+        let kind = cur.opt_str("type") catch { std.json.Bad { .. } => .None }
+        if !(kind is .Some(k) && k == "event_msg") { continue }
+        let payload = cur.opt_field("payload") catch { std.json.Bad { .. } => .None }
+        let .Some(p) = payload else { continue }
+        let pk = p.opt_str("type") catch { std.json.Bad { .. } => .None }
+        if !(pk is .Some(t) && t == "token_count") { continue }
+        let info = p.opt_field("info") catch { std.json.Bad { .. } => .None }
+        let .Some(inf) = info else { continue }
+        let totals = inf.opt_field("total_token_usage") catch { std.json.Bad { .. } => .None }
+        let last = inf.opt_field("last_token_usage") catch { std.json.Bad { .. } => .None }
+        let stamp = cur.opt_str("timestamp") catch { std.json.Bad { .. } => .None }
+        let .Some(stamp_s) = stamp else { continue }
+        let .Some(at) = island.usage.parse_stamp(stamp_s) else { continue }
+        let today_hit = island.usage.on_day(at, today, offset_s)
+        if totals is .Some(tu) {
+            let tin = island.usage.codex_u64(tu, "input_tokens")
+            let tout = island.usage.codex_u64(tu, "output_tokens")
+            let tcache = island.usage.codex_u64(tu, "cached_input_tokens")
+            if have_prev && tin == prev_in && tout == prev_out && tcache == prev_cache { continue }
+            // A first snapshot with only a lifetime total is a baseline. Adding
+            // that total would count earlier sessions as today's usage.
+            let din = if have_prev && tin >= prev_in { tin - prev_in } else { 0 }
+            let dout = if have_prev && tout >= prev_out { tout - prev_out } else { 0 }
+            let dcache = if have_prev && tcache >= prev_cache { tcache - prev_cache } else { 0 }
+            prev_in = tin
+            prev_out = tout
+            prev_cache = tcache
+            let first = !have_prev
+            have_prev = true
+            if last is .Some(u) {
+                let lin = island.usage.codex_u64(u, "input_tokens")
+                let lout = island.usage.codex_u64(u, "output_tokens")
+                let lcache = island.usage.codex_u64(u, "cached_input_tokens")
+                prev_last_in = lin
+                prev_last_out = lout
+                prev_last_cache = lcache
+                have_last = true
+                if today_hit && first {
+                    island.usage.codex_add(mut out, lin, lout, lcache)
+                    continue
+                }
+            }
+            if today_hit && (din > 0 || dout > 0) {
+                island.usage.codex_add(mut out, din, dout, dcache)
+            }
+            continue
+        }
+        let .Some(u) = last else { continue }
+        let lin = island.usage.codex_u64(u, "input_tokens")
+        let lout = island.usage.codex_u64(u, "output_tokens")
+        let lcache = island.usage.codex_u64(u, "cached_input_tokens")
+        if have_last && lin == prev_last_in && lout == prev_last_out && lcache == prev_last_cache { continue }
+        prev_last_in = lin
+        prev_last_out = lout
+        prev_last_cache = lcache
+        have_last = true
+        if today_hit { island.usage.codex_add(mut out, lin, lout, lcache) }
+    }
+    out
+}
+
+priv fn codex_add(mut out: island.usage.Counts, input: u64, output: u64, cached: u64) {
+    out.input += input
+    out.output += output
+    out.cache_read += cached
+    out.total += island.usage.nested_total(input, output)
+    out.events += 1
+}
+
+priv fn codex_usage_object_ok(c: std.json.Cursor) -> bool {
+    let saw = false
+    if !island.usage.codex_field_ok(c, "input_tokens", mut saw) { return false }
+    if !island.usage.codex_field_ok(c, "output_tokens", mut saw) { return false }
+    if !island.usage.codex_field_ok(c, "cached_input_tokens", mut saw) { return false }
+    saw
+}
+
+priv fn codex_field_ok(c: std.json.Cursor, key: str, mut saw: bool) -> bool {
+    let field = c.opt_field(key) catch { std.json.Bad { .. } => return false }
+    if field is .None { return true }
+    let n = c.opt_u64(key) catch { std.json.Bad { .. } => .None }
+    if n is .Some(_) {
+        saw = true
+        return true
+    }
+    let i = c.opt_i64(key) catch { std.json.Bad { .. } => .None }
+    if i is .Some(v) && v >= 0 {
+        saw = true
+        return true
+    }
+    let f = c.opt_f64(key) catch { std.json.Bad { .. } => .None }
+    if f is .Some(x) && x >= 0.0 {
+        saw = true
+        return true
+    }
+    false
+}
+
+priv fn codex_u64(c: std.json.Cursor, key: str) -> u64 {
+    let v = c.opt_u64(key) catch { std.json.Bad { .. } => .None }
+    if v is .Some(n) { return n }
+    let i = c.opt_i64(key) catch { std.json.Bad { .. } => .None }
+    if i is .Some(n) && n > 0 { return n.to_u64() }
+    let f = c.opt_f64(key) catch { std.json.Bad { .. } => .None }
+    if f is .Some(x) && x > 0.0 { return x.to_u64() }
+    0
+}

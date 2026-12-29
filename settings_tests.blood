@@ -1,0 +1,30 @@
+namespace island.settings
+
+test "settings control uses a readable label, not a bare gear" {
+    assert island.settings.control_label() == "Settings"
+    assert island.settings.control_label() != "⚙"
+}
+
+test "mute action names the alert state" {
+    assert island.settings.mute_action_label(false) == "Mute alerts"
+    assert island.settings.mute_action_label(true) == "Unmute alerts"
+    assert island.settings.mute_status_label(false) == "Alerts on"
+    assert island.settings.mute_status_label(true) == "Alerts muted"
+}
+
+test "quit stays a short, findable label" {
+    assert island.settings.quit_action_label() == "Quit"
+}
+
+test "the open island does not show a right-click hint" {
+    assert island.settings.closed_hint().is_empty()
+}
+
+test "menu keeps the shared open and muted fields" {
+    let closed = island.settings.Menu { open: false, muted: false }
+    let open_muted = island.settings.Menu { open: true, muted: true }
+    assert !closed.open
+    assert !closed.muted
+    assert open_muted.open
+    assert open_muted.muted
+}

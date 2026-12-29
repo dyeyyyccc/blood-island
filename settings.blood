@@ -1,0 +1,74 @@
+namespace island.settings
+
+@derive(Copy)
+pub struct Menu {
+    pub open: bool
+    pub muted: bool
+}
+
+/// Accessibility name for the gear. The visible control is the symbol.
+pub fn control_label() -> str { "Settings" }
+
+pub fn mute_action_label(muted: bool) -> str {
+    if muted { "Unmute alerts" } else { "Mute alerts" }
+}
+
+pub fn quit_action_label() -> str { "Quit" }
+
+pub fn mute_status_label(muted: bool) -> str {
+    if muted { "Alerts muted" } else { "Alerts on" }
+}
+
+/// The open island no longer shows a right-click hint.
+pub fn closed_hint() -> str { "" }
+
+pub fn draw_menu(menu: island.settings.Menu, mut v: ui.View<island.Msg>, opacity: f32) {
+    let open = menu.open
+    let ink = if open { island.theme.ink() } else { island.theme.mute() }
+    v.stack("settings-hit", ui.Box {
+        w: .Fixed { pt: 28.0 }
+        h: .Fixed { pt: 28.0 }
+        align: .Center
+        justify: .Center
+    }) { mut v =>
+        island.icons.draw_box(mut v, "settings-gear", "gear", 28.0, 18.0, ink.with_alpha(opacity))
+        v.button_box("settings", island.settings.control_label(), .Fixed { pt: 28.0 }, .Fixed { pt: 28.0 }, v.style(ui.Style {
+            color: .Some(ui.Color.clear())
+            bg: .Some(if open { ui.Color.srgb(255u8, 255u8, 255u8, 0.14) } else { ui.Color.clear() })
+            hover_bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.12))
+            radius: 9.0
+            font: ui.Font.sized(1.0, ui.FACE_SEMIBOLD)
+            opacity
+        }), .Settings)
+    }
+    v.on_right_click(.Settings)
+}
+
+pub fn draw_actions(menu: island.settings.Menu, mut v: ui.View<island.Msg>, opacity: f32) {
+    if !menu.open { return }
+    v.row("settings-actions", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .End }) { mut v =>
+        v.text("settings-status", island.settings.mute_status_label(menu.muted), v.style(ui.Style {
+            color: .Some(island.theme.mute())
+            font: island.theme.caption_font()
+            opacity
+        }))
+        v.button_styled("mute", island.settings.mute_action_label(menu.muted), v.style(ui.Style {
+            color: .Some(island.theme.ink())
+            bg: .Some(island.theme.chip())
+            hover_bg: .Some(island.theme.chip_hover())
+            radius: 10.0
+            font: island.theme.caption_font()
+            opacity
+            pad: ui.Insets.xy(8.0, 4.0)
+        }), .Mute)
+        v.button_styled("quit", island.settings.quit_action_label(), v.style(ui.Style {
+            color: .Some(island.theme.ink())
+            bg: .Some(island.theme.chip())
+            hover_bg: .Some(island.theme.chip_hover())
+            radius: 10.0
+            font: island.theme.caption_font()
+            opacity
+            pad: ui.Insets.xy(8.0, 4.0)
+        }), .Quit)
+    }
+}

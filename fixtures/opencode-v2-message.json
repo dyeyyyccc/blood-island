@@ -1,0 +1,1 @@
+{"time":{"created":1775649660000,"completed":1775649661000},"agent":"build","model":{"id":"synth","providerID":"synth"},"content":[],"tokens":{"input":20,"output":10,"reasoning":5,"cache":{"read":40,"write":5}}}

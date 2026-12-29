@@ -1,0 +1,135 @@
+namespace island.scan
+
+test "finish_reading keeps blocked and unreadable stores unavailable" {
+    let blocked = island.scan.finish_reading("Claude Code", island.usage.zero(), false, true, true, "local session logs")
+    assert blocked.status is .Unavailable
+    assert blocked.counts.total == 0
+    let unread = island.scan.finish_reading("Gemini CLI", island.usage.zero(), false, false, true, "local chat logs")
+    assert unread.status is .Unavailable
+    let ready_zero = island.scan.finish_reading("Codex", island.usage.zero(), false, false, false, "local rollout logs")
+    assert ready_zero.status is .Ready
+    assert ready_zero.counts.total == 0
+    let ready = island.scan.finish_reading("Codex", island.usage.Counts { input: 2, output: 1, cache_read: 0, cache_write: 0, total: 3, events: 1 }, true, false, true, "local rollout logs")
+    assert ready.status is .Ready
+    assert ready.counts.total == 3
+}
+
+test "collect_files and collect_named walk a synthetic tree" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-collect")?
+        defer tmp.close_quiet()
+        let nested = tmp.join("chats/deep")?
+        std.sys.Fs.make_dir_all(nested)?
+        std.sys.write_text(tmp.join("session-a.jsonl")?, "{}\n")?
+        std.sys.write_text(std.path.join(nested, "session-b.jsonl"), "{}\n")?
+        std.sys.write_text(std.path.join(nested, "notes.txt"), "ignore\n")?
+        std.sys.write_text(std.path.join(nested, "other.jsonl"), "{}\n")?
+        let jsonl = island.scan.collect_files(tmp.path(), ".jsonl", 0)
+        assert jsonl.len() == 3
+        let named = island.scan.collect_named(tmp.path(), "session-", ".jsonl", 0)
+        assert named.len() == 2
+        assert island.scan.dir_exists(tmp.path())
+        assert island.scan.file_exists(tmp.join("session-a.jsonl")?)
+        assert !island.scan.file_exists(tmp.join("missing.jsonl")?)
+        assert !island.scan.dir_exists(tmp.join("no-such-dir")?)
+    }
+}
+
+test "cursor with a synthetic support folder is unavailable and invents no tokens" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-cursor")?
+        defer tmp.close_quiet()
+        let support = tmp.join("CursorSupport")?
+        std.sys.Fs.make_dir_all(support)?
+        let roots = island.scan.Roots {
+            home: tmp.path()
+            claude_dir: tmp.join("no-claude")?
+            codex_dir: tmp.join("no-codex")?
+            gemini_dir: tmp.join("no-gemini")?
+            opencode_db: tmp.join("no-opencode.db")?
+            cursor_support: support
+            cursor_home: tmp.join("no-cursor-home")?
+        }
+        let reading = island.scan.scan_cursor(roots)
+        assert reading.status is .Unavailable
+        assert reading.counts.total == 0
+        assert reading.detail == island.scan.CURSOR_OFFICIAL
+    }
+}
+
+test "gemini installed with no tmp folder is ready with a zero day" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-gemini-empty")?
+        defer tmp.close_quiet()
+        let gemini = tmp.join(".gemini")?
+        std.sys.Fs.make_dir_all(gemini)?
+        let roots = island.scan.Roots {
+            home: tmp.path()
+            claude_dir: tmp.join("no-claude")?
+            codex_dir: tmp.join("no-codex")?
+            gemini_dir: gemini
+            opencode_db: tmp.join("no-opencode.db")?
+            cursor_support: tmp.join("no-cursor")?
+            cursor_home: tmp.join("no-cursor-home")?
+        }
+        let today = std.time.parse_date("2026-04-08")?
+        let reading = island.scan.scan_gemini(roots, today, 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 0
+        assert reading.detail == "no session logs yet"
+    }
+}
+
+test "claude installed with no projects folder is ready with a zero day" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-claude-empty")?
+        defer tmp.close_quiet()
+        let claude = tmp.join(".claude")?
+        std.sys.Fs.make_dir_all(claude)?
+        let roots = island.scan.Roots {
+            home: tmp.path()
+            claude_dir: claude
+            codex_dir: tmp.join("no-codex")?
+            gemini_dir: tmp.join("no-gemini")?
+            opencode_db: tmp.join("no-opencode.db")?
+            cursor_support: tmp.join("no-cursor")?
+            cursor_home: tmp.join("no-cursor-home")?
+        }
+        let today = std.time.parse_date("2026-04-08")?
+        let reading = island.scan.scan_claude(roots, today, 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 0
+        assert reading.detail == "no session logs yet"
+    }
+}
+
+test "opencode with a database that has no token rows is unavailable" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-opencode-empty")?
+        defer tmp.close_quiet()
+        let db_path = tmp.join("opencode.db")?
+        let db = bsqlite.Database.open_rw(db_path)?
+        let wrote = try {
+            db.exec("CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)")?
+            db.exec("INSERT INTO message (id, session_id, time_created, data) VALUES ('msg_synth', 'ses_synth', 1775649660000, '{\"role\":\"user\",\"text\":\"synthetic\"}')")?
+            true
+        } catch {
+            bsqlite.Error.Io | bsqlite.Error.Truncated | bsqlite.Error.Corrupt | bsqlite.Error.InvalidHeader | bsqlite.Error.Unsupported | bsqlite.Error.Sql { .. } | bsqlite.Error.NotFound | bsqlite.Error.Usage | bsqlite.Error.Ambiguous | bsqlite.Error.IntegerOverflow | bsqlite.Error.ResourceLimit | bsqlite.Error.Full | bsqlite.Error.BrokenPipe | bsqlite.Error.Busy | bsqlite.Error.Constraint | bsqlite.Error.Mismatch | bsqlite.Error.Transaction => false
+        }
+        db.close()
+        assert wrote
+        let today = std.time.parse_date("2026-04-08")?
+        let roots = island.scan.Roots {
+            home: tmp.path()
+            claude_dir: tmp.join("no-claude")?
+            codex_dir: tmp.join("no-codex")?
+            gemini_dir: tmp.join("no-gemini")?
+            opencode_db: db_path
+            cursor_support: tmp.join("no-cursor")?
+            cursor_home: tmp.join("no-cursor-home")?
+        }
+        let reading = island.scan.scan_opencode(roots, today, 0)
+        assert reading.status is .Unavailable
+        assert reading.counts.total == 0
+    }
+}

@@ -1,0 +1,343 @@
+namespace island.timerview
+
+pub const RING_PT: f32 = 152.0
+pub const RING_CANVAS: f32 = 160.0
+pub const DIGIT_PT: f32 = 52.0
+pub const DIGIT_W: f32 = 30.0
+pub const COLON_W: f32 = 18.0
+pub const DIGIT_H: f32 = 60.0
+pub const ACTION_PAD_R: f32 = 8.0
+pub const BURST_COUNT: u64 = 10
+priv const TAU: f32 = 6.2831855
+priv const RING_START: f32 = -1.5707964
+priv const RING_R: f32 = 56.0
+
+pub fn display_secs(remaining_ms: u64) -> u64 {
+    (remaining_ms + 999) / 1000
+}
+
+pub fn ring_level(timer: island.timer.Timer) -> f32 {
+    if timer.duration_ms == 0 { return 0.0 }
+    island.layout.clamp01(timer.remaining_ms.to_f32() / timer.duration_ms.to_f32())
+}
+
+pub fn phase_label(timer: island.timer.Timer) -> str {
+    if timer.phase is .Done { "Done" } else if timer.phase is .Paused { "Paused" } else { "Focus" }
+}
+
+pub fn session_label(timer: island.timer.Timer) -> str {
+    match timer.phase {
+        .Idle => "Focus session"
+        .Running => "Focus session · running"
+        .Paused => "Focus session · paused"
+        .Done => "Session complete"
+    }
+}
+
+pub fn action_label(timer: island.timer.Timer) -> str {
+    if timer.phase is .Running { "Pause" } else { "Start" }
+}
+
+pub fn presets_locked(timer: island.timer.Timer) -> bool {
+    timer.phase is .Running
+}
+
+pub fn duration_label(timer: island.timer.Timer) -> str {
+    let out: str = ""
+    if timer.duration_ms < 60000 {
+        std.text.push_u64(mut out, (timer.duration_ms + 999) / 1000)
+        out.push(" s")
+        return out
+    }
+    std.text.push_u64(mut out, timer.duration_ms / 60000)
+    out.push(" min")
+    out
+}
+
+pub fn glyph_at(text: str, index: u64) -> str {
+    if index >= text.len() { return "" }
+    text[index..index + 1]
+}
+
+pub fn roll_progress(live_secs: f32, shown_secs: u64) -> f32 {
+    let target = shown_secs.to_f32()
+    let delta = live_secs - target
+    if delta <= 0.001 { return 1.0 }
+    if delta >= 1.05 { return 1.0 }
+    island.layout.clamp01(1.0 - delta)
+}
+
+pub fn burst_progress(live: f32) -> f32 {
+    island.layout.clamp01(live)
+}
+
+pub fn burst_visible(progress: f32, reduce_motion: bool) -> bool {
+    if reduce_motion { return false }
+    progress > 0.0 && progress < 1.0
+}
+
+/// Farthest burst particle from the ring centre, including its spark size.
+pub fn burst_reach(progress: f32) -> f32 {
+    let pulse = island.layout.clamp01(progress)
+    let travel = 10.0 * pulse
+    island.timerview.RING_R + 6.0 + travel + 3.4
+}
+
+pub fn draw(timer: island.timer.Timer, mut v: ui.View<island.Msg>, opacity: f32) {
+    island.timerview.draw_live(timer, mut v, opacity, false)
+}
+
+pub fn draw_live(timer: island.timer.Timer, mut v: ui.View<island.Msg>, opacity: f32, reduce_motion: bool) {
+    island.timerview.draw_live_fit(timer, mut v, opacity, reduce_motion, true)
+}
+
+/// Digits only, for the short frames after the ring no longer fits and before
+/// the closed wings are readable.
+pub fn draw_compact(timer: island.timer.Timer, mut v: ui.View<island.Msg>, opacity: f32) {
+    let shown = island.timer.format_mmss(timer.remaining_ms)
+    v.col("timer-compact", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        island.timerview.draw_digits(mut v, shown, shown, 1.0, opacity)
+    }
+}
+
+/// `controls` is false while the pill is still narrower than the timer row.
+/// The preset chips and Start stay hidden until they fit, so a morph cannot
+/// cut the Start button. Ring and digits stay visible and fill the growing pill.
+pub fn draw_live_fit(timer: island.timer.Timer, mut v: ui.View<island.Msg>, opacity: f32, reduce_motion: bool, controls: bool) {
+    let shown_secs = island.timerview.display_secs(timer.remaining_ms)
+    let live_secs = v.spring("timer-secs", shown_secs.to_f32(), motion.SWIFT)
+    let roll = island.timerview.roll_progress(live_secs, shown_secs)
+    let done_target = if timer.phase is .Done { 1.0 } else { 0.0 }
+    let burst_live = v.spring("timer-burst", done_target, motion.DRIFT)
+    let burst = if timer.phase is .Done { island.timerview.burst_progress(burst_live) } else { 0.0 }
+    let show_burst = island.timerview.burst_visible(burst, reduce_motion)
+    let fade_done = if timer.phase is .Done && reduce_motion { island.layout.clamp01(burst_live) } else { 1.0 }
+    let shown = island.timer.format_mmss(timer.remaining_ms)
+    let prev_secs = if shown_secs < 99 * 60 { shown_secs + 1 } else { shown_secs }
+    let previous = island.timer.format_mmss(prev_secs * 1000)
+    let action = island.timerview.action_label(timer)
+    let action_msg = if timer.phase is .Running { island.Msg.Pause } else { island.Msg.Start }
+    let locked = island.timerview.presets_locked(timer)
+    v.row("timer-page", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        island.timerview.draw_ring(timer, mut v, opacity * fade_done, burst, show_burst)
+        v.col("timer-meta", ui.Box { w: .Fill, gap: 12.0, align: .Start, justify: .Center }) { mut v =>
+            island.timerview.draw_digits(mut v, shown, previous, roll, opacity)
+            v.text("timer-session", island.timerview.session_label(timer), v.style(ui.Style {
+                color: .Some(if timer.phase is .Done { island.theme.timer() } else { island.theme.mute() })
+                font: ui.Font.sized(14.0, ui.FACE_MEDIUM)
+                opacity
+            }))
+            if controls {
+                v.row("timer-controls", ui.Box {
+                    w: .Fill
+                    gap: 6.0
+                    align: .Center
+                    pad: ui.Insets { left: 0.0, right: island.timerview.ACTION_PAD_R, top: 0.0, bottom: 0.0 }
+                }) { mut v =>
+                    island.timerview.preset(mut v, "p15", "15m", .Preset15, timer.duration_ms == 15 * 60 * 1000, locked, opacity)
+                    island.timerview.preset(mut v, "p25", "25m", .Preset25, timer.duration_ms == 25 * 60 * 1000, locked, opacity)
+                    island.timerview.preset(mut v, "p50", "50m", .Preset50, timer.duration_ms == 50 * 60 * 1000, locked, opacity)
+                    v.space()
+                    v.stack("reset-hit", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center }) { mut v =>
+                        island.icons.draw_box(mut v, "reset-icon", "reset", 28.0, 18.0, island.theme.mute().with_alpha(opacity))
+                        v.button_box("reset", "Reset", .Fixed { pt: 28.0 }, .Fixed { pt: 28.0 }, v.style(ui.Style {
+                            color: .Some(ui.Color.clear())
+                            bg: .Some(ui.Color.clear())
+                            hover_bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.10))
+                            radius: 14.0
+                            font: ui.Font.sized(1.0, ui.FACE_REGULAR)
+                            opacity
+                        }), .Reset)
+                    }
+                    v.button_box("start-pause", action, .Fixed { pt: 62.0 }, .Fixed { pt: 32.0 }, v.style(ui.Style {
+                        color: .Some(ui.Color.srgb(26u8, 18u8, 6u8, 1.0))
+                        bg: .Some(island.theme.ink())
+                        hover_bg: .Some(ui.Color.srgb(230u8, 230u8, 234u8, 1.0))
+                        radius: 16.0
+                        font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+                        opacity
+                        pad: ui.Insets.xy(10.0, 6.0)
+                    }), action_msg)
+                }
+            } else {
+                // Keep the digit block where it sits once the chips come back.
+                v.spacer("timer-controls-slot", .Fill, .Fixed { pt: 32.0 })
+            }
+        }
+    }
+}
+
+priv fn draw_ring(timer: island.timer.Timer, mut v: ui.View<island.Msg>, opacity: f32, burst: f32, show_burst: bool) {
+    let level = island.timerview.ring_level(timer)
+    let phase = island.timerview.phase_label(timer)
+    let mins = island.timerview.duration_label(timer)
+    v.stack("ring", ui.Box {
+        w: .Fixed { pt: island.timerview.RING_CANVAS }
+        h: .Fixed { pt: island.timerview.RING_CANVAS }
+        align: .Center
+        justify: .Center
+    }) { mut v =>
+        v.canvas("ring-canvas", ui.Size.new(island.timerview.RING_CANVAS, island.timerview.RING_CANVAS), |mut c, _t| {
+            island.timerview.paint_ring(mut c, level, opacity, burst, show_burst)
+        })
+        v.col("ring-copy", ui.Box {
+            w: .Fill
+            h: .Fill
+            align: .Center
+            justify: .Center
+            gap: 1.0
+        }) { mut v =>
+            v.text("ring-phase", phase, v.style(ui.Style {
+                color: .Some(island.theme.timer())
+                font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD)
+                opacity
+            }))
+            v.text("ring-mins", mins, v.style(ui.Style {
+                color: .Some(island.theme.mute())
+                font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
+                opacity
+            }))
+        }
+    }
+}
+
+priv fn paint_ring(mut c: ui.canvas.Ctx, level: f32, opacity: f32, burst: f32, show_burst: bool) {
+    let cx = c.bounds.w * 0.5
+    let cy = c.bounds.h * 0.5
+    let center = ui.canvas.Pt.new(cx, cy)
+    let radius = island.timerview.RING_R
+    let track = ui.canvas.StrokeStyle {
+        width: 8.0
+        ink: island.theme.timer().with_alpha(0.18 * opacity)
+        caps: ui.CAP_ROUND
+    }
+    c.arc(center, radius, 0.0, island.timerview.TAU, track)
+    if level > 0.002 {
+        let fill = ui.canvas.StrokeStyle {
+            width: 8.0
+            ink: island.theme.timer().with_alpha(opacity)
+            caps: ui.CAP_ROUND
+        }
+        c.ring(center, radius, island.timerview.RING_START, island.timerview.RING_START + island.timerview.TAU, level, fill)
+    }
+    if show_burst {
+        island.timerview.paint_burst(mut c, center, radius, opacity, burst)
+    } else if burst >= 1.0 {
+        let settled = ui.canvas.StrokeStyle {
+            width: 8.0
+            ink: island.theme.timer().with_alpha(0.28 * opacity)
+            caps: ui.CAP_ROUND
+        }
+        c.arc(center, radius, 0.0, island.timerview.TAU, settled)
+    }
+}
+
+priv fn paint_burst(mut c: ui.canvas.Ctx, center: ui.canvas.Pt, radius: f32, opacity: f32, burst: f32) {
+    let pulse = island.layout.clamp01(burst)
+    let fade = 1.0 - pulse
+    let ring_a = ui.canvas.StrokeStyle {
+        width: 4.0 * fade + 1.0
+        ink: island.theme.timer().with_alpha(0.70 * fade * opacity)
+        caps: ui.CAP_ROUND
+    }
+    c.arc(center, radius + 4.0 + 8.0 * pulse, 0.0, island.timerview.TAU, ring_a)
+    let later = island.layout.clamp01(pulse - 0.18)
+    if later > 0.0 {
+        let ring_b = ui.canvas.StrokeStyle {
+            width: 3.0 * fade + 1.0
+            ink: island.theme.timer().with_alpha(0.40 * fade * opacity)
+            caps: ui.CAP_ROUND
+        }
+        c.arc(center, radius + 5.0 + 8.0 * later, 0.0, island.timerview.TAU, ring_b)
+    }
+    let i: u64 = 0
+    while i < island.timerview.BURST_COUNT {
+        let ang = island.timerview.RING_START + i.to_f32() * (island.timerview.TAU / island.timerview.BURST_COUNT.to_f32())
+        let travel = (6.0 + (i % 3).to_f32() * 2.0) * pulse
+        let dist = radius + 6.0 + travel
+        let px = center.x + std.f32.cos(ang) * dist
+        let py = center.y + std.f32.sin(ang) * dist
+        let size = (if i % 3 == 0 { 3.4 } else { 2.4 }) * (1.0 - 0.45 * pulse)
+        let ink = if i % 2 == 0 {
+            island.theme.timer().with_alpha(fade * opacity)
+        } else {
+            ui.Color.srgb(255u8, 217u8, 138u8, fade * opacity)
+        }
+        island.timerview.paint_spark(mut c, px, py, size, ink)
+        i += 1
+    }
+}
+
+priv fn paint_spark(mut c: ui.canvas.Ctx, x: f32, y: f32, size: f32, ink: ui.Color) {
+    let n = ui.canvas.Pt.new(x, y - size)
+    let e = ui.canvas.Pt.new(x + size, y)
+    let s = ui.canvas.Pt.new(x, y + size)
+    let w = ui.canvas.Pt.new(x - size, y)
+    c.tri_solid(n, e, s, ink, 0u32)
+    c.tri_solid(n, s, w, ink, 0u32)
+}
+
+priv fn draw_digits(mut v: ui.View<island.Msg>, shown: str, previous: str, roll: f32, opacity: f32) {
+    v.row("timer-digits", ui.Box { gap: 0.0, align: .Center, h: .Fixed { pt: island.timerview.DIGIT_H } }) { mut v =>
+        island.timerview.digit_col(mut v, "d0", island.timerview.glyph_at(shown, 0), island.timerview.glyph_at(previous, 0), roll, opacity)
+        island.timerview.digit_col(mut v, "d1", island.timerview.glyph_at(shown, 1), island.timerview.glyph_at(previous, 1), roll, opacity)
+        v.col("colon", ui.Box {
+            w: .Fixed { pt: island.timerview.COLON_W }
+            h: .Fixed { pt: island.timerview.DIGIT_H }
+            align: .Center
+            justify: .Center
+        }) { mut v =>
+            v.text("colon-glyph", ":", v.style(ui.Style {
+                color: .Some(island.theme.ink())
+                font: ui.Font.aligned(island.timerview.DIGIT_PT, ui.FACE_TABULAR_MONO, .Center)
+                opacity
+            }))
+        }
+        island.timerview.digit_col(mut v, "d3", island.timerview.glyph_at(shown, 3), island.timerview.glyph_at(previous, 3), roll, opacity)
+        island.timerview.digit_col(mut v, "d4", island.timerview.glyph_at(shown, 4), island.timerview.glyph_at(previous, 4), roll, opacity)
+    }
+}
+
+priv fn digit_col(mut v: ui.View<island.Msg>, key: str, shown: str, previous: str, roll: f32, opacity: f32) {
+    let changed = shown != previous && roll < 0.999
+    v.col(key, ui.Box {
+        w: .Fixed { pt: island.timerview.DIGIT_W }
+        h: .Fixed { pt: island.timerview.DIGIT_H }
+        align: .Center
+        justify: .Center
+        style: v.style(ui.Style { clip_children: true, opacity })
+    }) { mut v =>
+        if changed {
+            v.text("$key-old", previous, v.style(ui.Style {
+                color: .Some(island.theme.ink())
+                font: ui.Font.aligned(island.timerview.DIGIT_PT, ui.FACE_TABULAR_MONO, .Center)
+            }))
+            let _ = v.slide_text(0.0, roll * island.timerview.DIGIT_H, 3.0)
+            v.text("$key-new", shown, v.style(ui.Style {
+                color: .Some(island.theme.ink())
+                font: ui.Font.aligned(island.timerview.DIGIT_PT, ui.FACE_TABULAR_MONO, .Center)
+            }))
+            let _ = v.slide_text(0.0, (roll - 1.0) * island.timerview.DIGIT_H, 3.0)
+        } else {
+            v.text("$key-now", shown, v.style(ui.Style {
+                color: .Some(island.theme.ink())
+                font: ui.Font.aligned(island.timerview.DIGIT_PT, ui.FACE_TABULAR_MONO, .Center)
+            }))
+        }
+    }
+}
+
+priv fn preset(mut v: ui.View<island.Msg>, key: str, label: str, msg: island.Msg, on: bool, locked: bool, opacity: f32) {
+    let bg = if on { island.theme.timer() } else { ui.Color.srgb(255u8, 255u8, 255u8, 0.10) }
+    let ink = if on { ui.Color.srgb(26u8, 18u8, 6u8, 1.0) } else { island.theme.ink() }
+    let shown = if locked { opacity * 0.55 } else { opacity }
+    v.button_box(key, label, .Fixed { pt: 38.0 }, .Fixed { pt: 26.0 }, v.style(ui.Style {
+        color: .Some(ink)
+        bg: .Some(bg)
+        hover_bg: .Some(if on { island.theme.timer() } else { ui.Color.srgb(255u8, 255u8, 255u8, 0.16) })
+        radius: 12.0
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+        opacity: shown
+        pad: ui.Insets.xy(6.0, 4.0)
+    }), msg)
+}

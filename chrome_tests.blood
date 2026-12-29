@@ -1,0 +1,45 @@
+namespace island.chrome
+
+test "highlight rests on each tab index" {
+    assert island.chrome.highlight_index(0.0) == 0.0
+    assert island.chrome.highlight_index(1.0) == 1.0
+    assert island.chrome.highlight_index(2.0) == 2.0
+    assert island.chrome.highlight_x(0.0) == 0.0
+    let step = island.chrome.TAB_CHIP_W + island.chrome.TAB_GAP
+    assert island.chrome.highlight_x(1.0) == step
+    assert island.chrome.highlight_x(2.0) == step * 2.0
+}
+
+test "highlight slides between tabs and clamps past the ends" {
+    let mid = island.chrome.highlight_x(0.5)
+    assert mid > island.chrome.highlight_x(0.0)
+    assert mid < island.chrome.highlight_x(1.0)
+    assert island.chrome.highlight_index(-0.4) == 0.0
+    assert island.chrome.highlight_index(2.8) == 2.0
+    assert island.chrome.highlight_x(-1.0) == 0.0
+    assert island.chrome.highlight_x(3.0) == island.chrome.highlight_x(2.0)
+    let eased = island.anim.tab_mix(0.0, 1.0, 0.4)
+    let x = island.chrome.highlight_x(eased)
+    assert x > 0.0
+    assert x < island.chrome.highlight_x(1.0)
+}
+
+test "icon tabs stay evenly spaced and the highlight can sit between them" {
+    assert island.chrome.tab_weight(0.0, 0.0) == 1.0
+    assert island.chrome.tab_weight(0.0, 1.0) == 0.0
+    let mid = island.chrome.tab_weight(0.5, 0.0)
+    assert mid > 0.4
+    assert mid < 0.6
+}
+
+test "selected tab tint follows the nearest feature accent" {
+    assert island.chrome.highlight_tint(0.0) == island.theme.music()
+    assert island.chrome.highlight_tint(1.0) == island.theme.timer()
+    assert island.chrome.highlight_tint(2.0) == island.theme.usage()
+}
+
+test "tab strip is wide enough for three chips and the sliding plate" {
+    let strip = island.chrome.strip_w()
+    assert strip == 3.0 * island.chrome.TAB_CHIP_W + 2.0 * island.chrome.TAB_GAP
+    assert island.chrome.highlight_x(2.0) + island.chrome.TAB_CHIP_W == strip
+}

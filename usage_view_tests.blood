@@ -1,0 +1,127 @@
+namespace island.usageview
+
+fn ready(name: str, total: u64) -> island.usage.Reading {
+    island.usage.reading(name, .Ready, island.usage.Counts {
+        input: total
+        output: 0
+        cache_read: 0
+        cache_write: 0
+        total
+        events: 1
+    }, "local")
+}
+
+fn missing(name: str) -> island.usage.Reading {
+    island.usage.reading(name, .NotInstalled, island.usage.zero(), "missing")
+}
+
+fn unread(name: str) -> island.usage.Reading {
+    island.usage.reading(name, .Unavailable, island.usage.zero(), "unavailable")
+}
+
+fn failed(name: str) -> island.usage.Reading {
+    island.usage.reading(name, .Error, island.usage.zero(), "could not read a log")
+}
+
+fn report(
+    claude: island.usage.Reading,
+    codex: island.usage.Reading,
+    cursor: island.usage.Reading,
+    gemini: island.usage.Reading,
+    opencode: island.usage.Reading
+) -> island.usage.Report {
+    island.usage.Report {
+        claude: claude.clone()
+        codex: codex.clone()
+        cursor: cursor.clone()
+        gemini: gemini.clone()
+        opencode: opencode.clone()
+    }
+}
+
+test "hides not-installed tools and keeps installed rows" {
+    let claude = missing("Claude Code")
+    let codex = ready("Codex", 80)
+    let cursor = unread("Cursor")
+    let gemini = missing("Gemini CLI")
+    let opencode = failed("OpenCode")
+    assert !island.usageview.shown(claude)
+    assert island.usageview.shown(codex)
+    assert island.usageview.shown(cursor)
+    assert !island.usageview.shown(gemini)
+    assert island.usageview.shown(opencode)
+    let page = report(claude, codex, cursor, gemini, opencode)
+    assert island.usageview.installed_count(page) == 3
+}
+
+test "relative meter uses the max of ready tools" {
+    // A missing tool with a leftover count must not become the peak.
+    let claude = island.usage.reading("Claude Code", .NotInstalled, island.usage.Counts {
+        input: 9000
+        output: 0
+        cache_read: 0
+        cache_write: 0
+        total: 9000
+        events: 0
+    }, "missing")
+    let codex = ready("Codex", 100)
+    let cursor = unread("Cursor")
+    let gemini = ready("Gemini CLI", 50)
+    let opencode = failed("OpenCode")
+    let page = report(claude, codex, cursor, gemini, opencode)
+    assert island.usageview.peak(page) == 100
+    assert island.usageview.meter_frac(codex, island.usageview.peak(page)) == 1.0
+    assert island.usageview.meter_frac(gemini, island.usageview.peak(page)) == 0.5
+    assert island.usageview.meter_frac(cursor, island.usageview.peak(page)) == 0.0
+    assert island.usageview.meter_frac(opencode, island.usageview.peak(page)) == 0.0
+    assert island.usageview.meter_frac(claude, island.usageview.peak(page)) == 0.0
+}
+
+test "unavailable stays labelled and is not treated as zero tokens" {
+    let cursor = unread("Cursor")
+    assert island.usageview.value_label(cursor) == "unavailable"
+    assert island.usageview.shown(cursor)
+    assert island.usageview.meter_frac(cursor, 100) == 0.0
+    let err = failed("Claude Code")
+    assert island.usageview.value_label(err) == "could not read"
+    let page = report(
+        err,
+        ready("Codex", 40),
+        cursor,
+        missing("Gemini CLI"),
+        missing("OpenCode")
+    )
+    assert island.usageview.counted_sum(page) is .None
+    assert island.usageview.value_label(page.cursor) == "unavailable"
+}
+
+test "empty installed set says so and has no total" {
+    let page = report(
+        missing("Claude Code"),
+        missing("Codex"),
+        missing("Cursor"),
+        missing("Gemini CLI"),
+        missing("OpenCode")
+    )
+    assert island.usageview.installed_count(page) == 0
+    assert island.usageview.peak(page) == 0
+    assert island.usageview.counted_sum(page) is .None
+    assert island.usageview.empty_copy() == "No AI tools installed"
+}
+
+test "counted sum is today's ready tokens only when every shown tool is ready" {
+    let page = report(
+        ready("Claude Code", 20),
+        ready("Codex", 10),
+        missing("Cursor"),
+        missing("Gemini CLI"),
+        missing("OpenCode")
+    )
+    let .Some(sum) = island.usageview.counted_sum(page) else {
+        assert false
+        return
+    }
+    assert sum == 30
+    assert island.usageview.counted_label(sum) == "30 today's counted tokens"
+    assert island.usageview.counted_label(22344) != "22,344 tokens"
+}

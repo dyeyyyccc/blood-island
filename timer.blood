@@ -1,0 +1,193 @@
+namespace island.timer
+
+/// Default focus length: 25 minutes.
+pub const DEFAULT_SECS: u64 = 25 * 60
+
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    Idle
+    Running
+    Paused
+    Done
+}
+
+/// Focus countdown. `remaining_ms` is the time left. While running, `anchor_ms`
+/// is the monotonic clock reading when the current run started, and
+/// `remaining_at_anchor_ms` is the remaining time at that instant.
+@derive(Copy, Eq, Show)
+pub struct Timer {
+    pub phase: island.timer.Phase
+    pub duration_ms: u64
+    pub remaining_ms: u64
+    pub anchor_ms: u64
+    pub remaining_at_anchor_ms: u64
+}
+
+pub fn fresh() -> island.timer.Timer {
+    island.timer.Timer {
+        phase: .Idle
+        duration_ms: island.timer.DEFAULT_SECS * 1000
+        remaining_ms: island.timer.DEFAULT_SECS * 1000
+        anchor_ms: 0
+        remaining_at_anchor_ms: island.timer.DEFAULT_SECS * 1000
+    }
+}
+
+pub fn Timer.start(mut t: island.timer.Timer, now_ms: u64) {
+    if t.phase is .Running { return }
+    if t.phase is .Done || t.remaining_ms == 0 {
+        t.remaining_ms = t.duration_ms
+    }
+    t.phase = .Running
+    t.anchor_ms = now_ms
+    t.remaining_at_anchor_ms = t.remaining_ms
+}
+
+pub fn Timer.pause(mut t: island.timer.Timer, now_ms: u64) {
+    if !(t.phase is .Running) { return }
+    t.remaining_ms = island.timer.remaining_at(t, now_ms)
+    t.phase = if t.remaining_ms == 0 { .Done } else { .Paused }
+}
+
+pub fn Timer.reset(mut t: island.timer.Timer) {
+    t.phase = .Idle
+    t.remaining_ms = t.duration_ms
+    t.anchor_ms = 0
+    t.remaining_at_anchor_ms = t.duration_ms
+}
+
+/// Recompute remaining time from the monotonic clock. Safe to call often.
+pub fn Timer.tick(mut t: island.timer.Timer, now_ms: u64) {
+    if !(t.phase is .Running) { return }
+    t.remaining_ms = island.timer.remaining_at(t, now_ms)
+    if t.remaining_ms == 0 { t.phase = .Done }
+}
+
+priv fn remaining_at(t: island.timer.Timer, now_ms: u64) -> u64 {
+    let raw = if now_ms <= t.anchor_ms {
+        t.remaining_at_anchor_ms
+    } else {
+        let elapsed = now_ms - t.anchor_ms
+        if elapsed >= t.remaining_at_anchor_ms { 0 } else { t.remaining_at_anchor_ms - elapsed }
+    }
+    // A clock that moved backward must not restore time already counted down.
+    if raw > t.remaining_ms { t.remaining_ms } else { raw }
+}
+
+/// Extra milliseconds to subtract when the wall clock advanced much farther than
+/// the monotonic clock. On macOS the monotonic clock pauses during sleep, so this
+/// is the sleep gap. A wall clock that moved backward contributes nothing.
+/// Time zone changes do not affect this: `wall_delta_ms` is UTC epoch time.
+pub fn sleep_gap_ms(wall_delta_ms: i64, mono_delta_ms: u64) -> u64 {
+    if wall_delta_ms <= 0 { return 0 }
+    let wall = wall_delta_ms.to_u64()
+    if wall <= mono_delta_ms { return 0 }
+    let extra = wall - mono_delta_ms
+    if extra > 2000 { extra } else { 0 }
+}
+
+/// Subtract a detected sleep gap from a running timer and re-anchor at `now_ms`.
+/// Idle, paused, and done timers ignore the gap, so paused remaining stays put.
+pub fn Timer.apply_sleep_gap(mut t: island.timer.Timer, gap_ms: u64, now_ms: u64) {
+    if !(t.phase is .Running) { return }
+    t.remaining_ms = island.timer.remaining_at(t, now_ms)
+    if t.remaining_ms == 0 {
+        t.phase = .Done
+        t.remaining_at_anchor_ms = 0
+        t.anchor_ms = now_ms
+        return
+    }
+    if gap_ms == 0 { return }
+    if gap_ms >= t.remaining_ms {
+        t.remaining_ms = 0
+        t.remaining_at_anchor_ms = 0
+        t.anchor_ms = now_ms
+        t.phase = .Done
+    } else {
+        t.remaining_ms -= gap_ms
+        t.remaining_at_anchor_ms = t.remaining_ms
+        t.anchor_ms = now_ms
+    }
+}
+
+/// Tick the monotonic clock, then subtract `sleep_gap_ms` of a wall/mono pair.
+/// Safe to call after wake: paused remaining does not change.
+pub fn Timer.catch_up(mut t: island.timer.Timer, now_ms: u64, wall_delta_ms: i64, mono_delta_ms: u64) {
+    t.tick(now_ms)
+    t.apply_sleep_gap(island.timer.sleep_gap_ms(wall_delta_ms, mono_delta_ms), now_ms)
+}
+
+pub fn Timer.shows_in_pill(t: island.timer.Timer) -> bool {
+    t.phase is .Running || t.phase is .Paused || t.phase is .Done
+}
+
+pub fn encode(t: island.timer.Timer) -> str {
+    let phase = match t.phase {
+        .Idle => "idle"
+        .Running => "running"
+        .Paused => "paused"
+        .Done => "done"
+    }
+    let out: str = ""
+    out.push(phase)
+    out.push("\t")
+    std.text.push_u64(mut out, t.remaining_ms)
+    out.push("\t")
+    std.text.push_u64(mut out, t.duration_ms)
+    out
+}
+
+/// Restore a saved timer. A timer that was running is restored paused, so time
+/// while the app was closed is not invented.
+pub fn decode(text: str) -> Option<island.timer.Timer> {
+    let parts = text.trim().split("\t")
+    if parts.len() < 3 { return .None }
+    let remaining = std.num.parse_u64(parts[1]) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    let duration = std.num.parse_u64(parts[2]) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    if duration == 0 { return .None }
+    let phase = match parts[0] {
+        "idle" => island.timer.Phase.Idle
+        "running" => island.timer.Phase.Paused
+        "paused" => island.timer.Phase.Paused
+        "done" => island.timer.Phase.Done
+        _ => return .None
+    }
+    let left = if remaining > duration { duration } else { remaining }
+    .Some(island.timer.Timer {
+        phase
+        duration_ms: duration
+        remaining_ms: left
+        anchor_ms: 0
+        remaining_at_anchor_ms: left
+    })
+}
+
+pub fn with_duration(secs: u64) -> island.timer.Timer {
+    let ms = secs * 1000
+    island.timer.Timer {
+        phase: .Idle
+        duration_ms: ms
+        remaining_ms: ms
+        anchor_ms: 0
+        remaining_at_anchor_ms: ms
+    }
+}
+
+pub fn format_mmss(remaining_ms: u64) -> str {
+    let total_secs = (remaining_ms + 999) / 1000
+    let mins = total_secs / 60
+    let secs = total_secs % 60
+    let out: str = ""
+    if mins < 10 { out.push("0") }
+    std.text.push_u64(mut out, mins)
+    out.push(":")
+    if secs < 10 { out.push("0") }
+    std.text.push_u64(mut out, secs)
+    out
+}

@@ -1,0 +1,4 @@
+{"sessionId":"synth-boundary","projectHash":"synth","startTime":"2026-04-08T06:00:00.000Z"}
+{"id":"b1","timestamp":"2026-04-08T06:30:00.000Z","type":"gemini","tokens":{"input":50,"output":5,"cached":0,"thoughts":0,"tool":0,"total":55}}
+{"id":"b2","timestamp":"2026-04-08T07:30:00.000Z","type":"gemini","tokens":{"input":30,"output":3,"cached":4,"thoughts":1,"tool":0,"total":34}}
+{"id":"b3","timestamp":"2026-04-09T06:30:00.000Z","type":"gemini","tokens":{"input":9,"output":1,"cached":0,"thoughts":0,"tool":0,"total":10}}

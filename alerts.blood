@@ -1,0 +1,593 @@
+namespace island.alerts
+
+pub const ALERT_HOLD_MS: u64 = 3500
+pub const MAX_HOOK_BYTES: u64 = 65536
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Done
+    Approval
+    Input
+    Ended
+}
+
+pub struct Event {
+    pub tool: str
+    pub kind: island.alerts.Kind
+    pub folder: str
+    pub session: str
+    pub key: str
+}
+
+pub fn kind_name(kind: island.alerts.Kind) -> str {
+    match kind {
+        .Done => "done"
+        .Approval => "approval"
+        .Input => "input"
+        .Ended => "ended"
+    }
+}
+
+pub fn kind_from(text: str) -> Option<island.alerts.Kind> {
+    if text == "done" { return .Some(.Done) }
+    if text == "approval" { return .Some(.Approval) }
+    if text == "input" { return .Some(.Input) }
+    if text == "ended" { return .Some(.Ended) }
+    .None
+}
+
+pub fn happened(kind: island.alerts.Kind) -> str {
+    match kind {
+        .Done => "finished a turn"
+        .Approval => "needs approval"
+        .Input => "needs input"
+        .Ended => "session ended"
+    }
+}
+
+/// Parse a Claude Code or Codex hook payload. Only the tool, event kind,
+/// project folder name, and session id are kept. Prompts, commands, and
+/// message text are ignored.
+pub fn parse_hook(tool: str, text: str) -> Option<island.alerts.Event> {
+    if text.len() > island.alerts.MAX_HOOK_BYTES { return .None }
+    let tool_name = island.alerts.clean_tool(tool)
+    if tool_name.is_empty() { return .None }
+    let bytes = std.bytes.of_str(text)
+    let cur = std.json.Cursor.new(bytes)
+    let event = cur.opt_str("hook_event_name") catch { std.json.Bad { .. } => .None }
+    let .Some(event_name) = event else { return .None }
+    let .Some(kind) = island.alerts.kind_for(tool_name, event_name, cur) else { return .None }
+    let cwd = cur.opt_str("cwd") catch { std.json.Bad { .. } => .None }
+    let folder = island.alerts.folder_name(cwd ?? "")
+    let session_raw = cur.opt_str("session_id") catch { std.json.Bad { .. } => .None }
+    let session = island.alerts.clean_token(session_raw ?? "", 80)
+    let key = "$tool_name\t$event_name\t$session\t$folder"
+    .Some(island.alerts.Event { tool: tool_name, kind, folder, session, key })
+}
+
+pub fn encode_event(ev: island.alerts.Event) -> str {
+    let kind = island.alerts.kind_name(ev.kind)
+    "${ev.tool}\t$kind\t${ev.folder}\t${ev.session}\t${ev.key}"
+}
+
+pub fn decode_event(text: str) -> Option<island.alerts.Event> {
+    let line = text.trim()
+    let parts = line.split("\t")
+    if parts.len() < 5 { return .None }
+    let tool = island.alerts.clean_tool(parts[0])
+    if tool.is_empty() { return .None }
+    let .Some(kind) = island.alerts.kind_from(parts[1]) else { return .None }
+    let folder = island.alerts.clean_folder(parts[2])
+    let session = island.alerts.clean_token(parts[3], 80)
+    let key = island.alerts.clean_token(parts[4], 160)
+    if key.is_empty() { return .None }
+    .Some(island.alerts.Event { tool, kind, folder, session, key })
+}
+
+pub fn pill_label(ev: island.alerts.Event) -> str {
+    if ev.kind is .Approval { return "${ev.tool} needs you" }
+    if ev.kind is .Input { return "${ev.tool} needs input" }
+    "${ev.tool} · ${ev.folder}"
+}
+
+pub fn detail_line(ev: island.alerts.Event) -> str {
+    let what = island.alerts.happened(ev.kind)
+    "${ev.tool} · ${ev.folder} · $what"
+}
+
+fn kind_for(tool: str, event_name: str, cur: std.json.Cursor) -> Option<island.alerts.Kind> {
+    if event_name == "Stop" { return .Some(.Done) }
+    if event_name == "PermissionRequest" { return .Some(.Approval) }
+    if event_name == "SessionEnd" { return .Some(.Ended) }
+    if tool == "Claude Code" && event_name == "Notification" {
+        let note = cur.opt_str("notification_type") catch { std.json.Bad { .. } => .None }
+        let .Some(kind) = note else { return .None }
+        if kind == "permission_prompt" { return .Some(.Approval) }
+        if kind == "idle_prompt" || kind == "elicitation_dialog" || kind == "elicitation_url_dialog" || kind == "agent_needs_input" {
+            return .Some(.Input)
+        }
+    }
+    .None
+}
+
+fn clean_tool(tool: str) -> str {
+    if tool == "claude" || tool == "Claude Code" { return "Claude Code" }
+    if tool == "codex" || tool == "Codex" { return "Codex" }
+    ""
+}
+
+fn folder_name(cwd: str) -> str {
+    let trimmed = cwd.trim()
+    if trimmed.is_empty() { return "project" }
+    let name = std.path.file_name(trimmed) catch { NotFound => trimmed }
+    island.alerts.clean_folder(name)
+}
+
+fn clean_folder(text: str) -> str {
+    let cleaned = island.alerts.clean_token(text, 40)
+    if cleaned.is_empty() { "project" } else { cleaned }
+}
+
+fn clean_token(text: str, max: u64) -> str {
+    let out: str = ""
+    for ch in text.chars() {
+        if out.len() >= max { break }
+        if ch == 9 || ch == 10 || ch == 13 { continue }
+        if ch < 32 { continue }
+        if ch == 47 || ch == 92 { continue }
+        std.text.push_char(mut out, ch)
+    }
+    out.trim()
+}
+
+pub fn support_dir(home: str) -> str {
+    std.path.join(home, "Library/Application Support/Island")
+}
+
+pub fn alert_dir(home: str) -> str {
+    std.path.join(island.alerts.support_dir(home), "alerts")
+}
+
+pub fn mute_path(home: str) -> str {
+    std.path.join(island.alerts.support_dir(home), "alerts.mute")
+}
+
+pub fn island_is_running(lock_path: str) -> bool needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(lock_path, std.sys.OpenHow.ReadWriteCreateNoFollow) catch { std.sys.IoError { .. } => return false }
+    let locked = try {
+        std.sys.Fs.lock(fd, std.os.FlockMode.ExclusiveNonBlocking)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if locked {
+        let unlocked = try {
+            std.sys.Fs.lock(fd, std.os.FlockMode.Unlock)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        let _ = unlocked
+        std.sys.Fs.close_quiet(move fd)
+        return false
+    }
+    std.sys.Fs.close_quiet(move fd)
+    true
+}
+
+pub fn deliver(home: str, lock_path: str, tool: str, payload: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if !island.alerts.island_is_running(lock_path) { return false }
+    let .Some(ev) = island.alerts.parse_hook(tool, payload) else { return false }
+    let dir = island.alerts.alert_dir(home)
+    let made = try {
+        std.sys.Fs.make_dir_all(dir)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !made { return false }
+    island.alerts.restrict_dir(dir)
+    let name: str = "alert-"
+    let stamp = std.time.wall_ns()
+    let stamp_u = if stamp > 0 { stamp.to_u64() } else { 0 }
+    std.text.push_u64(mut name, stamp_u)
+    name.push(".alert")
+    let path = std.path.join(dir, name)
+    let wrote = try {
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(island.alerts.encode_event(ev)))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if wrote { island.alerts.restrict_file(path) }
+    wrote
+}
+
+pub fn take_events(home: str) -> Vec<island.alerts.Event> needs { std.sys.Fs } {
+    let dir = island.alerts.alert_dir(home)
+    let out: Vec<island.alerts.Event> = []
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return out }
+    for entry in entries {
+        if !(entry.kind is .File) { continue }
+        if !entry.name.ends_with(".alert") { continue }
+        let path = std.path.join(dir, entry.name)
+        let text = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { .. } => {
+                let missing: str = ""
+                missing
+            }
+            std.Malformed { .. } => {
+                let bad: str = ""
+                bad
+            }
+        }
+        let removed = try {
+            std.sys.Fs.remove(path)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        let _ = removed
+        match island.alerts.decode_event(text) {
+            .Some(ev) => out.push(ev)
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn muted(home: str) -> bool needs { std.sys.Fs } {
+    let path = island.alerts.mute_path(home)
+    let st = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return false }
+    st.kind is .File
+}
+
+pub fn set_muted(home: str, mute: bool) -> bool needs { std.sys.Fs } {
+    let dir = island.alerts.support_dir(home)
+    let made = try {
+        std.sys.Fs.make_dir_all(dir)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !made { return false }
+    let path = island.alerts.mute_path(home)
+    if mute {
+        let wrote = try {
+            std.sys.Fs.write_atomic(path, std.bytes.of_str("muted\n"))?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        return wrote
+    }
+    let removed = try {
+        std.sys.Fs.remove(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    removed || !island.alerts.muted(home)
+}
+
+fn restrict_dir(path: str) needs { std.sys.Process } {
+    island.alerts.chmod(path, "700")
+}
+
+fn restrict_file(path: str) needs { std.sys.Process } {
+    island.alerts.chmod(path, "600")
+}
+
+fn chmod(path: str, mode: str) needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/chmod")
+    std.sys.arg(mut cmd, mode)
+    std.sys.arg(mut cmd, path)
+    let ran = try {
+        let _ = std.sys.Process.run(cmd)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+        std.sys.Nonzero { .. } => false
+    }
+    let _ = ran
+}
+
+pub fn hook_command(bin: str, tool: str) -> str {
+    "\"$bin\" --alert $tool"
+}
+
+pub fn claude_settings_path(home: str) -> str needs { std.sys.Env } {
+    let dir = std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? std.path.join(home, ".claude")
+    std.path.join(dir, "settings.json")
+}
+
+pub fn codex_hooks_path(home: str) -> str needs { std.sys.Env } {
+    let dir = std.sys.Env.var_non_empty("CODEX_HOME") ?? std.path.join(home, ".codex")
+    std.path.join(dir, "hooks.json")
+}
+
+pub fn plan_text(bin: str, home: str) -> str needs { std.sys.Env } {
+    let claude = island.alerts.claude_settings_path(home)
+    let codex = island.alerts.codex_hooks_path(home)
+    let out: str = "Island will not edit these files unless you pass --yes.\n\n"
+    out.push("Claude Code settings: $claude\n")
+    out.push("Add command hooks for Stop, PermissionRequest, Notification, and SessionEnd:\n")
+    let claude_cmd = island.alerts.hook_command(bin, "claude")
+    out.push("  $claude_cmd\n\n")
+    out.push("Codex hooks: $codex\n")
+    out.push("Add command hooks for Stop, PermissionRequest, and SessionEnd:\n")
+    let codex_cmd = island.alerts.hook_command(bin, "codex")
+    out.push("  $codex_cmd\n")
+    out.push("Codex will ask you to trust the new hooks with /hooks.\n")
+    out
+}
+
+pub fn setup(bin: str, home: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let claude_ok = island.alerts.install_file(island.alerts.claude_settings_path(home), bin, "claude", true)
+    let codex_ok = island.alerts.install_file(island.alerts.codex_hooks_path(home), bin, "codex", false)
+    claude_ok && codex_ok
+}
+
+pub fn remove(home: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let claude_ok = island.alerts.remove_file(island.alerts.claude_settings_path(home))
+    let codex_ok = island.alerts.remove_file(island.alerts.codex_hooks_path(home))
+    claude_ok && codex_ok
+}
+
+fn install_file(path: str, bin: str, tool: str, claude: bool) -> bool needs { std.sys.Fs } {
+    let parent = std.path.parent(path) ?? ""
+    if !parent.is_empty() {
+        let made = try {
+            std.sys.Fs.make_dir_all(parent)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if !made { return false }
+    }
+    let existing = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => {
+            let missing: str = ""
+            missing
+        }
+        std.Malformed { .. } => return false
+    }
+    if !existing.trim().is_empty() {
+        let backup = "$path.island-backup"
+        let saved = try {
+            std.sys.Fs.write_atomic(backup, std.bytes.of_str(existing))?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if !saved { return false }
+    }
+    let .Some(next) = island.alerts.merge_hooks(existing, bin, tool, claude) else { return false }
+    let wrote = try {
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(next))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    wrote
+}
+
+fn remove_file(path: str) -> bool needs { std.sys.Fs } {
+    let existing = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return true
+        std.Malformed { .. } => return false
+    }
+    if existing.trim().is_empty() { return true }
+    let .Some(next) = island.alerts.strip_hooks(existing) else { return false }
+    let wrote = try {
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(next))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    wrote
+}
+
+/// Insert Island hook groups without dropping any existing hook entries.
+pub fn merge_hooks(existing: str, bin: str, tool: str, claude: bool) -> Option<str> {
+    let command = island.alerts.hook_command(bin, tool)
+    if existing.contains("--alert $tool") { return .Some(existing.clone()) }
+    let root = if existing.trim().is_empty() { "{}" } else { existing.trim() }
+    let bytes = std.bytes.of_str(root)
+    let cur = std.json.Cursor.new(bytes)
+    let kind = cur.kind() catch { std.json.Bad { .. } => return .None }
+    if !(kind is .Object) { return .None }
+    let hooks = cur.opt_field("hooks") catch { std.json.Bad { .. } => return .None }
+    let out: str = "{\n"
+    let wrote_hooks = false
+    let walk = cur
+    loop {
+        let next = walk.next_field() catch { std.json.Bad { .. } => return .None }
+        let .Some(field) = next else { break }
+        if field.key_eq("hooks") { continue }
+        if out.len() > 2 { out.push(",\n") }
+        out.push("  ")
+        let key = field.key_str() catch { std.json.Bad { .. } => return .None }
+        out.push(island.alerts.json_string(key))
+        out.push(": ")
+        let raw = field.value.raw() catch { std.json.Bad { .. } => return .None }
+        let piece = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => return .None }
+        out.push(piece)
+    }
+    if out.len() > 2 { out.push(",\n") }
+    out.push("  \"hooks\": ")
+    out.push(island.alerts.hooks_object(hooks, command, claude))
+    out.push("\n}\n")
+    let _ = wrote_hooks
+    .Some(out)
+}
+
+pub fn strip_hooks(existing: str) -> Option<str> {
+    if existing.trim().is_empty() { return .Some(existing.clone()) }
+    let bytes = std.bytes.of_str(existing.trim())
+    let cur = std.json.Cursor.new(bytes)
+    let kind = cur.kind() catch { std.json.Bad { .. } => return .None }
+    if !(kind is .Object) { return .None }
+    let out: str = "{\n"
+    let walk = cur
+    loop {
+        let next = walk.next_field() catch { std.json.Bad { .. } => return .None }
+        let .Some(field) = next else { break }
+        if field.key_eq("hooks") {
+            let cleaned = island.alerts.strip_hooks_object(field.value)
+            if cleaned == "{}" { continue }
+            if out.len() > 2 { out.push(",\n") }
+            out.push("  \"hooks\": ")
+            out.push(cleaned)
+            continue
+        }
+        if out.len() > 2 { out.push(",\n") }
+        out.push("  ")
+        let key = field.key_str() catch { std.json.Bad { .. } => return .None }
+        out.push(island.alerts.json_string(key))
+        out.push(": ")
+        let raw = field.value.raw() catch { std.json.Bad { .. } => return .None }
+        let piece = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => return .None }
+        out.push(piece)
+    }
+    out.push("\n}\n")
+    .Some(out)
+}
+
+fn hooks_object(hooks: Option<std.json.Cursor>, command: str, claude: bool) -> str {
+    let out: str = "{\n"
+    match hooks {
+        .Some(obj) => {
+            let walk = obj
+            loop {
+                let next = walk.next_field() catch { std.json.Bad { .. } => break }
+                let .Some(field) = next else { break }
+                let key = field.key_str() catch { std.json.Bad { .. } => break }
+                if key == "Stop" || key == "PermissionRequest" || key == "SessionEnd" || key == "Notification" { continue }
+                if out.len() > 2 { out.push(",\n") }
+                out.push("    ")
+                out.push(island.alerts.json_string(key))
+                out.push(": ")
+                let raw = field.value.raw() catch { std.json.Bad { .. } => break }
+                let piece = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => break }
+                out.push(piece)
+            }
+        }
+        .None => {}
+    }
+    island.alerts.append_event(mut out, hooks, "Stop", command, "")
+    island.alerts.append_event(mut out, hooks, "PermissionRequest", command, "")
+    island.alerts.append_event(mut out, hooks, "SessionEnd", command, "")
+    if claude {
+        island.alerts.append_event(mut out, hooks, "Notification", command, "permission_prompt|idle_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input")
+    }
+    out.push("\n  }")
+    out
+}
+
+fn append_event(mut out: str, hooks: Option<std.json.Cursor>, event: str, command: str, matcher: str) {
+    if out.len() > 2 { out.push(",\n") }
+    out.push("    \"$event\": ")
+    let existing = island.alerts.event_array_raw(hooks, event)
+    if existing.is_empty() || existing == "[]" {
+        out.push("[")
+        out.push(island.alerts.hook_group(command, matcher))
+        out.push("]")
+        return
+    }
+    // Keep the existing array and add Island's group before the closing bracket.
+    let trimmed = existing.trim()
+    if trimmed.ends_with("]") {
+        out.push(trimmed[0..trimmed.len() - 1])
+        if trimmed.len() > 2 { out.push(",") }
+        out.push(island.alerts.hook_group(command, matcher))
+        out.push("]")
+    } else {
+        out.push(existing)
+    }
+}
+
+fn event_array_raw(hooks: Option<std.json.Cursor>, event: str) -> str {
+    let .Some(obj) = hooks else { return "" }
+    let field = obj.opt_field(event) catch { std.json.Bad { .. } => .None }
+    let .Some(arr) = field else { return "" }
+    let raw = arr.raw() catch {
+        std.json.Bad { .. } => {
+            let bad: str = ""
+            return bad
+        }
+    }
+    std.text.from_utf8_slice(raw) catch {
+        std.Malformed { .. } => {
+            let bad: str = ""
+            bad
+        }
+    }
+}
+
+fn hook_group(command: str, matcher: str) -> str {
+    let out: str = "{"
+    if !matcher.is_empty() {
+        out.push("\"matcher\":")
+        out.push(island.alerts.json_string(matcher))
+        out.push(",")
+    }
+    out.push("\"hooks\":[{\"type\":\"command\",\"command\":")
+    out.push(island.alerts.json_string(command))
+    out.push(",\"timeout\":2}]}")
+    out
+}
+
+fn strip_hooks_object(obj: std.json.Cursor) -> str {
+    let out: str = "{"
+    let walk = obj
+    loop {
+        let next = walk.next_field() catch { std.json.Bad { .. } => break }
+        let .Some(field) = next else { break }
+        let raw = field.value.raw() catch { std.json.Bad { .. } => break }
+        let piece = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => break }
+        let key = field.key_str() catch { std.json.Bad { .. } => break }
+        if !piece.contains("--alert") {
+            if out.len() > 1 { out.push(",") }
+            out.push(island.alerts.json_string(key))
+            out.push(":")
+            out.push(piece)
+            continue
+        }
+        let kept = island.alerts.strip_event_array(field.value)
+        if kept == "[]" { continue }
+        if out.len() > 1 { out.push(",") }
+        out.push(island.alerts.json_string(key))
+        out.push(":")
+        out.push(kept)
+    }
+    out.push("}")
+    out
+}
+
+fn strip_event_array(arr: std.json.Cursor) -> str {
+    let out: str = "["
+    let walk = arr
+    loop {
+        let next = walk.next_elem() catch { std.json.Bad { .. } => break }
+        let .Some(item) = next else { break }
+        let raw = item.raw() catch { std.json.Bad { .. } => break }
+        let piece = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => break }
+        if piece.contains("--alert") { continue }
+        if out.len() > 1 { out.push(",") }
+        out.push(piece)
+    }
+    out.push("]")
+    out
+}
+
+fn json_string(text: str) -> str {
+    let out: str = "\""
+    for ch in text.chars() {
+        if ch == 34 { out.push("\\\"") }
+        else if ch == 92 { out.push("\\\\") }
+        else { std.text.push_char(mut out, ch) }
+    }
+    out.push("\"")
+    out
+}

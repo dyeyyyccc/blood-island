@@ -1,0 +1,8 @@
+{
+  "sessionId": "synth-resume",
+  "projectHash": "synth",
+  "startTime": "2026-04-08T09:00:00.000Z",
+  "messages": [
+    {"id": "r1", "type": "gemini", "timestamp": "2026-04-08T09:01:00.000Z", "tokens": {"input": 12, "output": 2, "cached": 0, "thoughts": 0, "tool": 0, "total": 14}}
+  ]
+}

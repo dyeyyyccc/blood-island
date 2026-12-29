@@ -1,0 +1,298 @@
+namespace island
+
+test "idle tick polls alerts unless the pill is animating or the timer is running" {
+    let timer = island.timer.fresh()
+    let s = fresh_state(false, "/tmp/island-test", "/tmp/island-timer.state", timer)
+    assert tick_interval_ms(s) == ALERT_POLL_MS
+    s.timer.start(1)
+    assert tick_interval_ms(s) == TIMER_TICK_MS
+    s.timer.pause(2)
+    assert tick_interval_ms(s) == ALERT_POLL_MS
+    s.want_open = true
+    s.spring.set_target(1.0)
+    assert tick_interval_ms(s) == ANIM_TICK_MS
+}
+
+test "watchdog fires only after the limit" {
+    assert !watchdog_due(100, 0, 50)
+    assert !watchdog_due(40, 10, 50)
+    assert !watchdog_due(60, 10, 50)
+    assert watchdog_due(61, 10, 50)
+}
+
+test "ui flags stay on the window path and child modes stay off it" {
+    assert ui_flag("--demo-expanded")
+    assert ui_flag("--focus-seconds")
+    assert ui_flag("--demo-sample")
+    assert ui_flag("--demo-alert")
+    assert !ui_flag("--scan-usage")
+    assert !child_mode(["--demo-expanded"])
+    assert !child_mode(["--demo-sample"])
+    assert !child_mode(["--demo-alert", "approval"])
+    assert !child_mode(["--focus-seconds", "8"])
+    assert child_mode(["--scan-usage", "/tmp/usage.txt"])
+    assert child_mode(["--scan-music", "/tmp/music.txt"])
+    assert child_mode(["--music", "next", "/tmp/music.txt"])
+    let parsed = parse_ui_args(["--demo-expanded", "--focus-seconds", "8"])
+    assert parsed.0
+    assert parsed.1 == 8
+    let missing = parse_ui_args(["--focus-seconds"])
+    assert !missing.0
+    assert missing.1 == 0
+    let sample = parse_demo_args(["--demo-sample"])
+    assert !sample.0
+    assert sample.2
+    assert sample.3.is_empty()
+    let plain = parse_demo_args([])
+    assert !plain.2
+}
+
+test "timer state path lives in Application Support" {
+    assert timer_state_path("/Users/example") == "/Users/example/Library/Application Support/Island/timer.state"
+    assert work_dir_for(42u32) == "/tmp/island-42"
+    assert INSTANCE_LOCK_PATH == "/tmp/island-instance"
+}
+
+test "timer persists across restart and focus-seconds overrides the saved duration" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-life-timer")?
+        defer tmp.close_quiet()
+        let path = tmp.join("timer.state")?
+        let missing = load_timer(path, 0)
+        assert missing.phase is .Idle
+        assert missing.remaining_ms == island.timer.DEFAULT_SECS * 1000
+
+        let saved = island.timer.fresh()
+        saved.start(1000)
+        saved.pause(1000 + 5000)
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(island.timer.encode(saved)))?
+        let loaded = load_timer(path, 0)
+        assert loaded.phase is .Paused
+        assert loaded.remaining_ms == saved.remaining_ms
+
+        let running = island.timer.fresh()
+        running.start(1)
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(island.timer.encode(running)))?
+        let restored = load_timer(path, 0)
+        assert restored.phase is .Paused
+
+        let focused = load_timer(path, 8)
+        assert focused.phase is .Idle
+        assert focused.duration_ms == 8000
+        assert focused.remaining_ms == 8000
+
+        let s = fresh_state(false, tmp.path(), path, loaded)
+        s.timer.reset()
+        assert write_timer(s)
+        let again = load_timer(path, 0)
+        assert again.phase is .Idle
+        assert again.remaining_ms == loaded.duration_ms
+    }
+}
+
+test "instance lock is exclusive and releases cleanly" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-life-lock")?
+        defer tmp.close_quiet()
+        let path = tmp.join("island-instance")?
+        let .Some(held) = acquire_instance_lock(path) else {
+            assert false
+            return
+        }
+        let second = acquire_instance_lock(path)
+        match move second {
+            .Some(other) => {
+                release_instance_lock(move other)
+                release_instance_lock(move held)
+                assert false
+            }
+            .None => {}
+        }
+        release_instance_lock(move held)
+        let .Some(again) = acquire_instance_lock(path) else {
+            assert false
+            return
+        }
+        release_instance_lock(move again)
+        assert std.sys.Fs.exists(path)?
+    }
+}
+
+test "hung music and usage scans do not stay busy forever" {
+    provide { std.sys.Host } {
+        let timer = island.timer.fresh()
+        let s = fresh_state(false, "/tmp/island-life-watch", "/tmp/island-life-watch.state", timer)
+        let now = now_ms()
+        s.music_busy = true
+        assert now > USAGE_WATCHDOG_MS + 5
+        s.music_started_ms = now - MUSIC_WATCHDOG_MS - 5
+        s.usage_busy = true
+        s.usage_started_ms = now - USAGE_WATCHDOG_MS - 5
+        poll_files(mut s)
+        assert !s.music_busy
+        assert s.music.status is .Error
+        assert !s.usage_busy
+        assert s.usage_note == "Usage scan did not finish"
+    }
+}
+
+test "apply_sleep uses catch_up so a sleep gap reduces remaining time" {
+    provide { std.sys.Host } {
+        let timer = island.timer.fresh()
+        timer.start(1000)
+        let s = fresh_state(false, "/tmp/island-life-sleep", "/tmp/island-life-sleep.state", timer)
+        let wall = std.time.wall_ns() / 1000000
+        s.last_wall_ms = wall
+        s.last_mono_ms = 1000
+        s.timer.start(1000)
+        apply_sleep(mut s, 1100)
+        let after_tick = s.timer.remaining_ms
+        s.last_mono_ms = 1100
+        // Wall clock jumped far ahead of the monotonic clock: treat as sleep.
+        s.last_wall_ms = (std.time.wall_ns() / 1000000) - 10000
+        apply_sleep(mut s, 1200)
+        assert s.timer.remaining_ms < after_tick
+        assert s.timer.phase is .Running || s.timer.phase is .Done
+    }
+}
+
+test "spawned scanner children do not accumulate unreaped processes" {
+    provide { std.sys.Host } {
+        let before = island_child_count()
+        let i: u64 = 0
+        while i < 8 {
+            let cmd = std.sys.command("/bin/sleep")
+            std.sys.arg(mut cmd, "0")
+            let opts = std.sys.SpawnOptions.piped()
+            opts.stdin = .Null
+            opts.stdout = .Null
+            opts.stderr = .Null
+            opts.detached = true
+            let child = std.sys.spawn_io(cmd, opts)?
+            let held: Option<std.sys.IoChild> = .Some(child)
+            let spins: u64 = 0
+            while spins < 40 && held is .Some(_) {
+                held = poll_job(move held)
+                spins += 1
+                let spin = std.sys.command("/bin/sleep")
+                std.sys.arg(mut spin, "0.05")
+                try {
+                    let _ = std.sys.Process.run(spin)?
+                } catch {
+                    std.sys.IoError { .. } => {
+                        let ignored: u64 = 0
+                        let _ = ignored
+                    }
+                    std.sys.Nonzero { .. } => {
+                        let ignored: u64 = 0
+                        let _ = ignored
+                    }
+                }
+            }
+            abort_job(move held)
+            i += 1
+        }
+        let after = island_child_count()
+        assert after <= before + 1
+    }
+}
+
+fn island_child_count() -> u64 needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/ps")
+    std.sys.arg(mut cmd, "-axo")
+    std.sys.arg(mut cmd, "pid=,ppid=,stat=,comm=")
+    let text = try {
+        let out = std.sys.Process.run(cmd)?
+        out.stdout
+    } catch {
+        std.sys.IoError { .. } => return 0
+        std.sys.Nonzero { .. } => return 0
+    }
+    let me = std.sys.Process.pid().to_u64()
+    let n: u64 = 0
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() { continue }
+        let parts = trimmed.split(" ")
+        let ppid_text = island_ps_field(parts, 1)
+        if ppid_text.is_empty() { continue }
+        let ppid = std.num.parse_u64(ppid_text) catch {
+            std.Malformed { .. } => 0
+            std.Overflow { .. } => 0
+        }
+        if ppid == me { n += 1 }
+    }
+    n
+}
+
+fn island_ps_field(parts: Vec<str>, want: u64) -> str {
+    let seen: u64 = 0
+    for part in parts {
+        if part.is_empty() { continue }
+        if seen == want { return part.clone() }
+        seen += 1
+    }
+    ""
+}
+
+test "finished child scanners are reaped without blocking" {
+    provide { std.sys.Host } {
+        let cmd = std.sys.command("/bin/sleep")
+        std.sys.arg(mut cmd, "0")
+        let opts = std.sys.SpawnOptions.piped()
+        opts.stdin = .Null
+        opts.stdout = .Null
+        opts.stderr = .Null
+        opts.detached = true
+        let child = std.sys.spawn_io(cmd, opts)?
+        let job: Option<std.sys.IoChild> = .Some(child)
+        let left = poll_job(move job)
+        let held = left
+        let i: u64 = 0
+        while i < 40 {
+            match move held {
+                .None => {
+                    assert true
+                    return
+                }
+                .Some(running) => {
+                    let again: Option<std.sys.IoChild> = .Some(running)
+                    held = poll_job(move again)
+                }
+            }
+            i += 1
+            let spin = std.sys.command("/bin/sleep")
+            std.sys.arg(mut spin, "0.05")
+            let ran = try {
+                std.sys.Process.run(spin)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+                std.sys.Nonzero { .. } => false
+            }
+            let _ = ran
+        }
+        match move held {
+            .Some(running) => std.sys.IoChild.abort(move running)
+            .None => {}
+        }
+        assert false
+    }
+}
+
+test "usage child mode writes a report without opening a window" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-life-scan")?
+        defer tmp.close_quiet()
+        let out = tmp.join("usage.txt")?
+        let args: Vec<str> = ["--scan-usage", out.clone()]
+        assert child_mode(args)
+        assert run_child(args) == 0
+        let text = std.sys.Fs.read_text(out)?
+        let .Some(report) = island.usage.parse_report(text) else {
+            assert false
+            return
+        }
+        assert report.claude.name == "Claude Code" || report.claude.name.len() > 0
+    }
+}

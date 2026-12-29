@@ -1,0 +1,92 @@
+namespace island.usage
+
+fn day() -> std.time.Date {
+    std.time.parse_date("2026-04-08") catch { std.Malformed { .. } => std.time.civil_from_days(0) }
+}
+
+test "claude fixture counts each response once and ignores other days" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/claude-session.jsonl")? }
+    let counts = island.usage.claude_jsonl(text, day(), 0)
+    // msg_synth_1 keeps the larger output (40). msg_synth_2 adds 7+3+1.
+    // Yesterday's row is ignored. Cache tokens are added because Claude reports them separately.
+    assert counts.events == 2
+    assert counts.input == 12
+    assert counts.output == 43
+    assert counts.cache_read == 31
+    assert counts.cache_write == 20
+    assert counts.total == 12 + 43 + 31 + 20
+}
+
+test "codex records win over token_count and do not add cached tokens twice" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/codex-records.jsonl")? }
+    let seen: Set<str> = Set.new()
+    let counts = island.usage.codex_jsonl(text, day(), 0, mut seen)
+    assert counts.events == 2
+    assert counts.input == 120
+    assert counts.output == 14
+    assert counts.cache_read == 45
+    assert counts.total == 134
+}
+
+test "codex snapshots add only the rise that happened today" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/codex-snapshots.jsonl")? }
+    let seen: Set<str> = Set.new()
+    let counts = island.usage.codex_jsonl(text, day(), 0, mut seen)
+    assert counts.input == 20
+    assert counts.output == 6
+    assert counts.total == 26
+}
+
+test "gemini fixture skips repeats, missing tokens, and other days" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/gemini-session.jsonl")? }
+    let counts = island.usage.gemini_session(text, day(), 0)
+    assert counts.events == 1
+    assert counts.input == 120
+    assert counts.output == 15
+    assert counts.cache_read == 20
+    assert counts.total == 135
+}
+
+test "gemini legacy json session" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/gemini-legacy.json")? }
+    let counts = island.usage.gemini_session(text, day(), 0)
+    assert counts.events == 1
+    assert counts.total == 49
+    assert counts.input == 40
+}
+
+test "opencode message counts only today's assistant tokens" {
+    let data = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/opencode-message.json")? }
+    // 1775649660000 ms is 2026-04-08T12:01:00Z
+    let counts = island.usage.opencode_message(data, 1775649660000, day(), 0)
+    assert counts.events == 1
+    assert counts.input == 20
+    assert counts.output == 15
+    assert counts.cache_read == 40
+    assert counts.cache_write == 5
+    assert counts.total == 80
+    let old = island.usage.opencode_message(data, 1775649660000, std.time.parse_date("2026-04-07")?, 0)
+    assert old.events == 0
+    assert old.total == 0
+}
+
+test "report round trip keeps unavailable distinct from zero" {
+    let report = island.usage.Report {
+        claude: island.usage.reading("Claude Code", .NotInstalled, island.usage.zero(), "Claude Code is not installed")
+        codex: island.usage.reading("Codex", .Ready, island.usage.Counts { input: 1, output: 2, cache_read: 0, cache_write: 0, total: 3, events: 1 }, "local rollout logs")
+        cursor: island.usage.reading("Cursor", .Unavailable, island.usage.zero(), island.scan.CURSOR_OFFICIAL)
+        gemini: island.usage.reading("Gemini CLI", .NotInstalled, island.usage.zero(), "Gemini CLI is not installed")
+        opencode: island.usage.reading("OpenCode", .NotInstalled, island.usage.zero(), "OpenCode is not installed")
+    }
+    let text = island.usage.encode_report(report)
+    let .Some(parsed) = island.usage.parse_report(text) else {
+        assert false
+        return
+    }
+    assert parsed.claude.status is .NotInstalled
+    assert parsed.codex.status is .Ready
+    assert parsed.codex.counts.total == 3
+    assert parsed.cursor.status is .Unavailable
+    assert island.usage.summary(parsed.cursor) == "unavailable"
+    assert island.usage.summary(parsed.claude) == "not installed"
+}

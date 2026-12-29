@@ -1,0 +1,18 @@
+namespace island.scan
+
+pub const CURSOR_OFFICIAL: str = "Cursor does not keep reliable token counts on disk. Export today's usage from cursor.com/dashboard, or use a Team Admin API key with POST /teams/filtered-usage-events."
+
+/// Cursor.app, Application Support/Cursor, or a `cursor` binary mean Cursor is
+/// installed. `~/.cursor` alone is not enough: other tools create that folder.
+pub fn scan_cursor(roots: island.scan.Roots) -> island.usage.Reading needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    // Host app and PATH checks belong to the real home. A temp home used by
+    // tests must not inherit whatever Cursor install this Mac happens to have.
+    let live_home = !home.is_empty() && roots.home == home
+    let app = (live_home && island.scan.dir_exists("/Applications/Cursor.app")) || island.scan.dir_exists(std.path.join(roots.home, "Applications/Cursor.app"))
+    let installed = app || island.scan.dir_exists(roots.cursor_support) || (live_home && island.scan.on_path("cursor"))
+    if !installed {
+        return island.usage.reading("Cursor", .NotInstalled, island.usage.zero(), "Cursor is not installed")
+    }
+    island.usage.reading("Cursor", .Unavailable, island.usage.zero(), island.scan.CURSOR_OFFICIAL)
+}

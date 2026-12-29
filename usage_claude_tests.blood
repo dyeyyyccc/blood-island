@@ -1,0 +1,125 @@
+namespace island.usage
+
+fn claude_day() -> std.time.Date {
+    std.time.parse_date("2026-04-08") catch { std.Malformed { .. } => std.time.civil_from_days(0) }
+}
+
+test "claude session fixture still counts cache tokens and one row per id" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/claude-session.jsonl")? }
+    let counts = island.usage.claude_jsonl(text, claude_day(), 0)
+    assert counts.events == 2
+    assert counts.input == 12
+    assert counts.output == 43
+    assert counts.cache_read == 31
+    assert counts.cache_write == 20
+    assert counts.total == 12 + 43 + 31 + 20
+    assert island.usage.claude_has_usage(text)
+}
+
+test "claude malformed lines do not crash or invent tokens" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/claude-malformed.jsonl")? }
+    let counts = island.usage.claude_jsonl(text, claude_day(), 0)
+    assert counts.events == 1
+    assert counts.input == 4
+    assert counts.output == 6
+    assert counts.cache_read == 2
+    assert counts.cache_write == 1
+    assert counts.total == 13
+    assert island.usage.claude_has_usage(text)
+}
+
+test "claude half-written last line is skipped" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/claude-halfwritten.jsonl")? }
+    let counts = island.usage.claude_jsonl(text, claude_day(), 0)
+    assert counts.events == 1
+    assert counts.input == 8
+    assert counts.output == 2
+    assert counts.cache_read == 3
+    assert counts.cache_write == 0
+    assert counts.total == 13
+    let inline: str = "{\"type\":\"assistant\",\"timestamp\":\"2026-04-08T15:00:00.000Z\",\"message\":{\"id\":\"msg_inline\",\"role\":\"assistant\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}\n{\"type\":\"assistant\",\"timestamp\":\"2026-04-08T15:00:01.000Z\",\"message\":{\"id\":\"msg_cut\""
+    let cut = island.usage.claude_jsonl(inline, claude_day(), 0)
+    assert cut.events == 1
+    assert cut.total == 2
+}
+
+test "claude duplicates keep the largest output_tokens" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/claude-duplicates.jsonl")? }
+    let counts = island.usage.claude_jsonl(text, claude_day(), 0)
+    assert counts.events == 2
+    assert counts.input == 4
+    assert counts.output == 13
+    assert counts.cache_read == 1
+    assert counts.cache_write == 4
+    assert counts.total == 22
+}
+
+test "claude today follows the local calendar offset" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/claude-offset.jsonl")? }
+    let utc = island.usage.claude_jsonl(text, claude_day(), 0)
+    assert utc.events == 2
+    assert utc.total == 24
+    let west = island.usage.claude_jsonl(text, claude_day(), -28800)
+    assert west.events == 1
+    assert west.input == 6
+    assert west.output == 1
+    assert west.total == 7
+    let east = island.usage.claude_jsonl(text, claude_day(), 28800)
+    assert east.events == 1
+    assert east.input == 10
+    assert east.output == 4
+    assert east.cache_read == 1
+    assert east.cache_write == 2
+    assert east.total == 17
+}
+
+test "claude yesterday-only logs are recognised with a zero day total" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/claude-yesterday.jsonl")? }
+    assert island.usage.claude_has_usage(text)
+    let counts = island.usage.claude_jsonl(text, claude_day(), 0)
+    assert counts.events == 0
+    assert counts.total == 0
+}
+
+test "claude unrecognised logs have no usage records" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/claude-unrecognised.jsonl")? }
+    assert !island.usage.claude_has_usage(text)
+    let counts = island.usage.claude_jsonl(text, claude_day(), 0)
+    assert counts.events == 0
+    assert counts.total == 0
+}
+
+test "claude skips assistant rows without message.id and rejects bad token types" {
+    let no_id: str = "{\"type\":\"assistant\",\"timestamp\":\"2026-04-08T12:00:00.000Z\",\"uuid\":\"only-uuid\",\"requestId\":\"req_only\",\"message\":{\"role\":\"assistant\",\"usage\":{\"input_tokens\":9,\"output_tokens\":9,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}"
+    let missing = island.usage.claude_jsonl(no_id, claude_day(), 0)
+    assert missing.events == 0
+    assert !island.usage.claude_has_usage(no_id)
+    let bad_tokens: str = "{\"type\":\"assistant\",\"timestamp\":\"2026-04-08T12:00:00.000Z\",\"message\":{\"id\":\"msg_bad_tokens\",\"role\":\"assistant\",\"usage\":{\"input_tokens\":\"9\",\"output_tokens\":4,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}"
+    let bad = island.usage.claude_jsonl(bad_tokens, claude_day(), 0)
+    assert bad.events == 0
+    assert bad.total == 0
+    let missing_cache: str = "{\"type\":\"assistant\",\"timestamp\":\"2026-04-08T12:00:00.000Z\",\"message\":{\"id\":\"msg_missing_cache\",\"role\":\"assistant\",\"usage\":{\"input_tokens\":2,\"output_tokens\":3}}}"
+    let partial = island.usage.claude_jsonl(missing_cache, claude_day(), 0)
+    assert partial.events == 1
+    assert partial.input == 2
+    assert partial.output == 3
+    assert partial.cache_read == 0
+    assert partial.cache_write == 0
+    assert partial.total == 5
+}
+
+test "claude joined files do not double-count the same message.id" {
+    let a = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/claude-cross-a.jsonl")? }
+    let b = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/claude-cross-b.jsonl")? }
+    let joined: str = ""
+    joined.push(a)
+    if !a.ends_with("\n") { joined.push("\n") }
+    joined.push(b)
+    let counts = island.usage.claude_jsonl(joined, claude_day(), 0)
+    assert counts.events == 3
+    assert counts.input == 8
+    assert counts.output == 12
+    assert counts.cache_read == 4
+    assert counts.cache_write == 1
+    assert counts.total == 25
+}

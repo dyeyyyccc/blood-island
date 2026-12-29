@@ -1,0 +1,2 @@
+{"timestamp":"2026-04-08T10:00:00.000Z","type":"session_meta","payload":{"session_id":"synth-unknown"}}
+{"timestamp":"2026-04-08T10:00:01.000Z","type":"usage_v2","payload":{"prompt":10,"completion":2}}

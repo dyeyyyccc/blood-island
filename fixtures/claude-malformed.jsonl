@@ -1,0 +1,6 @@
+not json at all
+{"type":"assistant","timestamp":"2026-04-08T13:10:57.123Z","uuid":"bad"
+{"type":"user","timestamp":"2026-04-08T13:10:50.000Z","uuid":"u-mal","message":{"role":"user","content":"synthetic malformed fixture"}}
+{"type":"assistant","timestamp":"2026-04-08T14:00:00.000Z","uuid":"a-ok","message":{"id":"msg_claude_ok","role":"assistant","usage":{"input_tokens":4,"output_tokens":6,"cache_creation_input_tokens":1,"cache_read_input_tokens":2}}}
+{"type":"assistant","timestamp":"not-a-stamp","uuid":"a-bad-stamp","message":{"id":"msg_claude_bad_stamp","role":"assistant","usage":{"input_tokens":9,"output_tokens":9,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}
+{"type":"progress","timestamp":"2026-04-08T14:01:00.000Z","message":{"id":"msg_claude_progress","role":"assistant","usage":{"input_tokens":50,"output_tokens":50,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}

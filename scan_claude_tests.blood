@@ -1,0 +1,202 @@
+namespace island.scan
+
+fn claude_roots(home: str) -> island.scan.Roots {
+    island.scan.Roots {
+        home: home.clone()
+        claude_dir: std.path.join(home, ".claude")
+        codex_dir: std.path.join(home, ".codex")
+        gemini_dir: std.path.join(home, ".gemini")
+        opencode_db: std.path.join(home, "opencode.db")
+        cursor_support: std.path.join(home, "CursorSupport")
+        cursor_home: std.path.join(home, ".cursor")
+    }
+}
+
+fn claude_today() -> std.time.Date {
+    std.time.parse_date("2026-04-08") catch { std.Malformed { .. } => std.time.civil_from_days(0) }
+}
+
+fn write_claude_log(home: str, name: str, fixture: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let dir = std.path.join(home, ".claude/projects/synth")
+    std.sys.Fs.make_dir_all(dir)?
+    let path = std.path.join(dir, name)
+    let body = std.sys.Fs.read_text(fixture)?
+    std.sys.write_text(path, body)?
+    path
+}
+
+fn run_chmod(mode: str, path: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("/bin/chmod")
+    std.sys.arg(mut cmd, mode)
+    std.sys.arg(mut cmd, path)
+    let _ = std.sys.Process.run(cmd)?
+}
+
+test "claude missing install stays not installed" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-claude-missing")?
+        defer tmp.close_quiet()
+        let reading = island.scan.scan_claude(claude_roots(tmp.path()), claude_today(), 0)
+        assert reading.status is .NotInstalled
+        assert reading.counts.total == 0
+    }
+}
+
+test "claude installed with empty logs is ready zero" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-claude-empty")?
+        defer tmp.close_quiet()
+        let projects = tmp.join(".claude/projects/synth")?
+        std.sys.Fs.make_dir_all(projects)?
+        let empty = island.scan.scan_claude(claude_roots(tmp.path()), claude_today(), 0)
+        assert empty.status is .Ready
+        assert empty.counts.total == 0
+        let _ = write_claude_log(tmp.path(), "empty.jsonl", "fixtures/claude-empty.jsonl")?
+        let blank = island.scan.scan_claude(claude_roots(tmp.path()), claude_today(), 0)
+        assert blank.status is .Ready
+        assert blank.counts.total == 0
+        assert blank.counts.events == 0
+    }
+}
+
+test "claude yesterday-only recognised logs are ready zero" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-claude-yesterday")?
+        defer tmp.close_quiet()
+        let _ = write_claude_log(tmp.path(), "yesterday.jsonl", "fixtures/claude-yesterday.jsonl")?
+        let reading = island.scan.scan_claude(claude_roots(tmp.path()), claude_today(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 0
+        assert reading.counts.events == 0
+    }
+}
+
+test "claude nonempty unrecognised logs are unavailable" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-claude-unknown")?
+        defer tmp.close_quiet()
+        let _ = write_claude_log(tmp.path(), "unknown.jsonl", "fixtures/claude-unrecognised.jsonl")?
+        let reading = island.scan.scan_claude(claude_roots(tmp.path()), claude_today(), 0)
+        assert reading.status is .Unavailable
+        assert reading.counts.total == 0
+    }
+}
+
+test "claude scanner counts fixture usage and honours the local offset" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-claude-scan")?
+        defer tmp.close_quiet()
+        let _ = write_claude_log(tmp.path(), "session.jsonl", "fixtures/claude-session.jsonl")?
+        let utc = island.scan.scan_claude(claude_roots(tmp.path()), claude_today(), 0)
+        assert utc.status is .Ready
+        assert utc.counts.total == 106
+        let _ = write_claude_log(tmp.path(), "offset.jsonl", "fixtures/claude-offset.jsonl")?
+        let west = island.scan.scan_claude(claude_roots(tmp.path()), claude_today(), -28800)
+        assert west.status is .Ready
+        // UTC session rows stay on 2026-04-08 at -8h; 03:00Z offset row falls on the previous local day.
+        assert west.counts.total == 106 + 7
+    }
+}
+
+test "claude scanner skips malformed and half-written lines" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-claude-bad")?
+        defer tmp.close_quiet()
+        let _ = write_claude_log(tmp.path(), "malformed.jsonl", "fixtures/claude-malformed.jsonl")?
+        let _ = write_claude_log(tmp.path(), "half.jsonl", "fixtures/claude-halfwritten.jsonl")?
+        let reading = island.scan.scan_claude(claude_roots(tmp.path()), claude_today(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.events == 2
+        assert reading.counts.total == 26
+    }
+}
+
+test "claude scanner does not double-count message.id across files" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-claude-cross")?
+        defer tmp.close_quiet()
+        let _ = write_claude_log(tmp.path(), "a.jsonl", "fixtures/claude-cross-a.jsonl")?
+        let nested = tmp.join(".claude/projects/other")?
+        std.sys.Fs.make_dir_all(nested)?
+        let body = std.sys.Fs.read_text("fixtures/claude-cross-b.jsonl")?
+        std.sys.write_text(std.path.join(nested, "b.jsonl"), body)?
+        let reading = island.scan.scan_claude(claude_roots(tmp.path()), claude_today(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.events == 3
+        assert reading.counts.total == 25
+        let dup = write_claude_log(tmp.path(), "dup.jsonl", "fixtures/claude-duplicates.jsonl")?
+        let _ = dup
+        let again = island.scan.scan_claude(claude_roots(tmp.path()), claude_today(), 0)
+        assert again.counts.events == 5
+        assert again.counts.total == 47
+    }
+}
+
+test "claude unreadable log does not produce a partial total" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-claude-denied")?
+        defer tmp.close_quiet()
+        let _ = write_claude_log(tmp.path(), "good.jsonl", "fixtures/claude-session.jsonl")?
+        let bad = write_claude_log(tmp.path(), "secret.jsonl", "fixtures/claude-duplicates.jsonl")?
+        run_chmod("000", bad)?
+        let reading = island.scan.scan_claude(claude_roots(tmp.path()), claude_today(), 0)
+        run_chmod("644", bad)?
+        assert reading.status is .Unavailable
+        assert reading.counts.total == 0
+    }
+}
+
+test "claude invalid utf-8 log does not produce a partial total" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-claude-utf8")?
+        defer tmp.close_quiet()
+        let _ = write_claude_log(tmp.path(), "good.jsonl", "fixtures/claude-session.jsonl")?
+        let dir = tmp.join(".claude/projects/synth")?
+        let bad = std.path.join(dir, "binary.jsonl")
+        let raw: Vec<u8> = [0xff, 0xfe, 0xfd]
+        std.sys.Fs.write(bad, raw)?
+        let reading = island.scan.scan_claude(claude_roots(tmp.path()), claude_today(), 0)
+        assert reading.status is .Unavailable
+        assert reading.counts.total == 0
+    }
+}
+
+test "claude oversized log does not produce a partial total" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-claude-huge")?
+        defer tmp.close_quiet()
+        let _ = write_claude_log(tmp.path(), "good.jsonl", "fixtures/claude-session.jsonl")?
+        let dir = tmp.join(".claude/projects/synth")?
+        let huge = std.path.join(dir, "huge.jsonl")
+        let cmd = std.sys.command("/bin/dd")
+        std.sys.arg(mut cmd, "if=/dev/zero")
+        let of: str = "of="
+        of.push(huge)
+        std.sys.arg(mut cmd, of)
+        std.sys.arg(mut cmd, "bs=1")
+        std.sys.arg(mut cmd, "count=0")
+        std.sys.arg(mut cmd, "seek=67108865")
+        let _ = std.sys.Process.run(cmd)?
+        let reading = island.scan.scan_claude(claude_roots(tmp.path()), claude_today(), 0)
+        assert reading.status is .Unavailable
+        assert reading.counts.total == 0
+    }
+}
+
+test "claude unlistable project directory is unavailable" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-claude-listdir")?
+        defer tmp.close_quiet()
+        let _ = write_claude_log(tmp.path(), "good.jsonl", "fixtures/claude-session.jsonl")?
+        let hidden = tmp.join(".claude/projects/hidden")?
+        std.sys.Fs.make_dir_all(hidden)?
+        let nested = std.path.join(hidden, "nested.jsonl")
+        let body = std.sys.Fs.read_text("fixtures/claude-duplicates.jsonl")?
+        std.sys.write_text(nested, body)?
+        run_chmod("000", hidden)?
+        let reading = island.scan.scan_claude(claude_roots(tmp.path()), claude_today(), 0)
+        run_chmod("755", hidden)?
+        assert reading.status is .Unavailable
+        assert reading.counts.total == 0
+    }
+}

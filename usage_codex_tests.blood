@@ -1,0 +1,92 @@
+namespace island.usage
+
+fn codex_usage_day() -> std.time.Date {
+    std.time.parse_date("2026-04-08") catch { std.Malformed { .. } => std.time.civil_from_days(0) }
+}
+
+test "codex malformed and half-written lines still count the intact record" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/codex-malformed.jsonl")? }
+    let seen: Set<str> = Set.new()
+    let counts = island.usage.codex_jsonl(text, codex_usage_day(), 0, mut seen)
+    assert counts.events == 1
+    assert counts.input == 10
+    assert counts.output == 2
+    assert counts.cache_read == 4
+    assert counts.total == 12
+    assert island.usage.codex_has_usage(text)
+}
+
+test "codex snapshots with last_token_usage add the event rise, not the lifetime total" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/codex-last-usage.jsonl")? }
+    let seen: Set<str> = Set.new()
+    let counts = island.usage.codex_jsonl(text, codex_usage_day(), 0, mut seen)
+    assert counts.input == 35
+    assert counts.output == 6
+    assert counts.cache_read == 7
+    assert counts.total == 41
+}
+
+test "codex local day boundary follows the zone offset" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/codex-boundary.jsonl")? }
+    let seen_utc: Set<str> = Set.new()
+    let utc = island.usage.codex_jsonl(text, codex_usage_day(), 0, mut seen_utc)
+    assert utc.events == 2
+    assert utc.total == 20
+    let seen_west: Set<str> = Set.new()
+    let west = island.usage.codex_jsonl(text, codex_usage_day(), 0 - 8 * 3600, mut seen_west)
+    assert west.events == 1
+    assert west.input == 7
+    assert west.output == 2
+    assert west.total == 9
+}
+
+test "codex first lifetime snapshot is not counted as today's usage" {
+    let text = "{\"timestamp\":\"2026-04-08T09:00:00.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":500,\"cached_input_tokens\":20,\"output_tokens\":40,\"total_tokens\":540}}}}\n{\"timestamp\":\"2026-04-08T10:00:00.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":520,\"cached_input_tokens\":22,\"output_tokens\":46,\"total_tokens\":566}}}}\n"
+    let seen: Set<str> = Set.new()
+    let counts = island.usage.codex_jsonl(text, codex_usage_day(), 0, mut seen)
+    assert counts.input == 20
+    assert counts.output == 6
+    assert counts.cache_read == 2
+    assert counts.total == 26
+    let lone = "{\"timestamp\":\"2026-04-08T09:00:00.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":500,\"cached_input_tokens\":20,\"output_tokens\":40,\"total_tokens\":540}}}}\n"
+    assert !island.usage.codex_has_usage_on(lone, codex_usage_day(), 0, true)
+    let lone_seen: Set<str> = Set.new()
+    let lone_counts = island.usage.codex_jsonl(lone, codex_usage_day(), 0, mut lone_seen)
+    assert lone_counts.total == 0
+}
+
+test "codex two today snapshots without last usage still yield the rise" {
+    let text = "{\"timestamp\":\"2026-12-29T18:00:00.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":500,\"cached_input_tokens\":20,\"output_tokens\":40,\"total_tokens\":540}}}}\n{\"timestamp\":\"2026-12-29T19:00:00.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":520,\"cached_input_tokens\":22,\"output_tokens\":46,\"total_tokens\":566}}}}\n"
+    let today = std.time.parse_date("2026-12-29") catch { std.Malformed { .. } => std.time.civil_from_days(0) }
+    assert island.usage.codex_has_usage_on(text, today, 0, true)
+    let seen: Set<str> = Set.new()
+    let counts = island.usage.codex_jsonl(text, today, 0, mut seen)
+    assert counts.input == 20
+    assert counts.output == 6
+    assert counts.total == 26
+}
+
+test "codex renamed token fields are not treated as readable usage" {
+    let text = "{\"timestamp\":\"2026-04-08T10:00:00.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}}}\n"
+    assert !island.usage.codex_has_usage(text)
+    assert !island.usage.codex_has_usage_on(text, codex_usage_day(), 0, true)
+}
+
+test "codex unknown format is not treated as readable usage" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/codex-unknown.jsonl")? }
+    assert !island.usage.codex_has_usage(text)
+    let seen: Set<str> = Set.new()
+    let counts = island.usage.codex_jsonl(text, codex_usage_day(), 0, mut seen)
+    assert counts.events == 0
+    assert counts.total == 0
+}
+
+test "codex duplicate response_id across calls is counted once" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("fixtures/codex-records.jsonl")? }
+    let seen: Set<str> = Set.new()
+    let first = island.usage.codex_jsonl(text, codex_usage_day(), 0, mut seen)
+    let second = island.usage.codex_jsonl(text, codex_usage_day(), 0, mut seen)
+    assert first.total == 134
+    assert second.events == 0
+    assert second.total == 0
+}

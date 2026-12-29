@@ -1,0 +1,32 @@
+namespace island.demo
+
+test "sample music is invented and marked by a long title" {
+    let m = island.demo.music()
+    assert m.status is .Playing
+    assert m.title == island.demo.TITLE
+    assert m.title.len() > 28
+    assert m.artwork_path.is_empty()
+}
+
+test "sample usage shows three ready tools and hides the rest" {
+    let report = island.demo.usage()
+    assert island.usageview.installed_count(report) == 3
+    assert report.claude.counts.total == 12345
+    assert report.codex.counts.total == 6789
+    assert report.gemini.counts.total == 3210
+    assert report.cursor.status is .NotInstalled
+    assert report.opencode.status is .NotInstalled
+}
+
+test "sample alert keeps the tool and folder, not a prompt" {
+    let ev = island.demo.alert("approval")
+    assert ev.tool == "Claude Code"
+    assert ev.folder == "island-demo"
+    assert island.demo.headline(ev) == "Claude Code needs you"
+    assert island.demo.headline(island.demo.alert("done")) == "Claude Code finished"
+}
+
+test "sample artwork is an opaque square" {
+    let px = island.demo.artwork_rgba(8)
+    assert px.len() == 8 * 8 * 4
+}

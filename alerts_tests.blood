@@ -1,0 +1,98 @@
+namespace island.alerts
+
+test "claude stop keeps the folder name and drops the assistant message" {
+    let payload = "{\"session_id\":\"abc123\",\"cwd\":\"/Users/me/orbit-app\",\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"SECRET PROMPT TEXT\"}"
+    let .Some(ev) = island.alerts.parse_hook("claude", payload) else {
+        assert false
+        return
+    }
+    assert ev.tool == "Claude Code"
+    assert ev.kind is .Done
+    assert ev.folder == "orbit-app"
+    assert ev.session == "abc123"
+    let line = island.alerts.encode_event(ev)
+    assert !line.contains("SECRET")
+    assert !line.contains("PROMPT")
+}
+
+test "codex permission request becomes an approval without the command" {
+    let payload = "{\"session_id\":\"thr_1\",\"cwd\":\"/tmp/reef\",\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm -rf /tmp/secret\"}}"
+    let .Some(ev) = island.alerts.parse_hook("codex", payload) else {
+        assert false
+        return
+    }
+    assert ev.tool == "Codex"
+    assert ev.kind is .Approval
+    assert ev.folder == "reef"
+    assert !island.alerts.encode_event(ev).contains("rm -rf")
+}
+
+test "claude notification types map to approval or input" {
+    let approval = island.alerts.parse_hook("claude", "{\"session_id\":\"s\",\"cwd\":\"/p/app\",\"hook_event_name\":\"Notification\",\"notification_type\":\"permission_prompt\",\"message\":\"secret\"}")
+    let .Some(a) = approval else {
+        assert false
+        return
+    }
+    assert a.kind is .Approval
+    let input = island.alerts.parse_hook("claude", "{\"session_id\":\"s\",\"cwd\":\"/p/app\",\"hook_event_name\":\"Notification\",\"notification_type\":\"idle_prompt\"}")
+    let .Some(i) = input else {
+        assert false
+        return
+    }
+    assert i.kind is .Input
+    let ignored = island.alerts.parse_hook("claude", "{\"session_id\":\"s\",\"cwd\":\"/p/app\",\"hook_event_name\":\"Notification\",\"notification_type\":\"auth_success\"}")
+    assert ignored is .None
+}
+
+test "hook parser rejects unknown tools and oversized payloads" {
+    assert island.alerts.parse_hook("gemini", "{\"hook_event_name\":\"Stop\",\"cwd\":\"/p\"}") is .None
+    let big: str = ""
+    let n: u64 = 0
+    while n < island.alerts.MAX_HOOK_BYTES + 8 {
+        big.push("x")
+        n += 1
+    }
+    assert island.alerts.parse_hook("claude", big) is .None
+}
+
+test "folder names cannot carry path separators or alert text" {
+    let payload = "{\"session_id\":\"s\",\"cwd\":\"/tmp/evil\\nname\",\"hook_event_name\":\"Stop\"}"
+    let .Some(ev) = island.alerts.parse_hook("claude", payload) else {
+        assert false
+        return
+    }
+    assert !ev.folder.contains("/")
+    let decoded = island.alerts.decode_event("Claude Code\tdone\torbit-app\tabc\tkey")
+    let .Some(back) = decoded else {
+        assert false
+        return
+    }
+    assert back.folder == "orbit-app"
+}
+
+test "setup merge keeps an existing hook and adds Island once" {
+    let existing = "{\"theme\":\"dark\",\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"echo keep-me\"}]}]}}"
+    let .Some(merged) = island.alerts.merge_hooks(existing, "/opt/island", "claude", true) else {
+        assert false
+        return
+    }
+    assert merged.contains("keep-me")
+    assert merged.contains("theme")
+    assert merged.contains("/opt/island")
+    assert merged.contains("--alert claude")
+    let .Some(again) = island.alerts.merge_hooks(merged, "/opt/island", "claude", true) else {
+        assert false
+        return
+    }
+    assert again == merged
+}
+
+test "removal drops Island hooks and leaves the others" {
+    let existing = "{\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"echo keep-me\"}]},{\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"/opt/island\\\" --alert claude\"}]}]}}"
+    let .Some(stripped) = island.alerts.strip_hooks(existing) else {
+        assert false
+        return
+    }
+    assert stripped.contains("keep-me")
+    assert !stripped.contains("--alert")
+}

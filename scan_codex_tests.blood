@@ -1,0 +1,174 @@
+namespace island.scan
+
+fn scan_codex_day() -> std.time.Date {
+    std.time.parse_date("2026-04-08") catch { std.Malformed { .. } => std.time.civil_from_days(0) }
+}
+
+fn scan_codex_roots(home: str, codex_dir: str) -> island.scan.Roots {
+    island.scan.Roots {
+        home: home.clone()
+        claude_dir: std.path.join(home, "no-claude")
+        codex_dir: codex_dir.clone()
+        gemini_dir: std.path.join(home, "no-gemini")
+        opencode_db: std.path.join(home, "no-opencode.db")
+        cursor_support: std.path.join(home, "no-cursor")
+        cursor_home: std.path.join(home, "no-cursor-home")
+    }
+}
+
+test "codex missing tool is not installed" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-codex-missing")?
+        defer tmp.close_quiet()
+        let roots = scan_codex_roots(tmp.path(), tmp.join("no-codex")?)
+        let reading = island.scan.scan_codex(roots, scan_codex_day(), 0)
+        if island.scan.on_path("codex") {
+            assert reading.status is .Ready || reading.status is .Unavailable
+        } else {
+            assert reading.status is .NotInstalled
+        }
+        assert reading.counts.total == 0
+    }
+}
+
+test "codex empty logs are ready with a zero day, not unavailable" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-codex-empty")?
+        defer tmp.close_quiet()
+        let sessions = tmp.join("codex/sessions")?
+        std.sys.Fs.make_dir_all(sessions)?
+        std.sys.write_text(std.path.join(sessions, "empty.jsonl"), "")?
+        let roots = scan_codex_roots(tmp.path(), tmp.join("codex")?)
+        let reading = island.scan.scan_codex(roots, scan_codex_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 0
+    }
+}
+
+test "codex reads sessions and archived_sessions and prefers jsonl over zst" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-codex-trees")?
+        defer tmp.close_quiet()
+        let day_dir = tmp.join("codex/sessions/2026/04/08")?
+        let archived = tmp.join("codex/archived_sessions")?
+        std.sys.Fs.make_dir_all(day_dir)?
+        std.sys.Fs.make_dir_all(archived)?
+        let records = std.sys.Fs.read_text("fixtures/codex-records.jsonl")?
+        let snapshots = std.sys.Fs.read_text("fixtures/codex-snapshots.jsonl")?
+        std.sys.write_text(std.path.join(day_dir, "rollout.jsonl"), records)?
+        let packed = std.compress.zstd.compress(std.bytes.of_str(snapshots))
+        std.sys.Fs.write(std.path.join(day_dir, "rollout.jsonl.zst"), packed)?
+        std.sys.write_text(std.path.join(archived, "old.jsonl"), snapshots)?
+        std.sys.write_text(tmp.join("codex/auth.json")?, "{\"token\":\"not-a-real-secret\"}")?
+        let roots = scan_codex_roots(tmp.path(), tmp.join("codex")?)
+        let reading = island.scan.scan_codex(roots, scan_codex_day(), 0)
+        assert reading.status is .Ready
+        // records file: 134. snapshots in archive add today's rise of 26.
+        // the sibling .zst must be ignored because rollout.jsonl exists.
+        assert reading.counts.total == 160
+        assert reading.counts.input == 140
+        assert reading.counts.cache_read == 47
+    }
+}
+
+test "codex compressed rollout is read when the plain jsonl is absent" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-codex-zst")?
+        defer tmp.close_quiet()
+        let day_dir = tmp.join("codex/sessions/2026/04/08")?
+        std.sys.Fs.make_dir_all(day_dir)?
+        let records = std.sys.Fs.read_text("fixtures/codex-records.jsonl")?
+        let packed = std.compress.zstd.compress(std.bytes.of_str(records))
+        std.sys.Fs.write(std.path.join(day_dir, "rollout.jsonl.zst"), packed)?
+        let roots = scan_codex_roots(tmp.path(), tmp.join("codex")?)
+        let reading = island.scan.scan_codex(roots, scan_codex_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 134
+    }
+}
+
+test "codex unknown format is unavailable rather than zero" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-codex-unknown")?
+        defer tmp.close_quiet()
+        let sessions = tmp.join("codex/sessions")?
+        std.sys.Fs.make_dir_all(sessions)?
+        let unknown = std.sys.Fs.read_text("fixtures/codex-unknown.jsonl")?
+        std.sys.write_text(std.path.join(sessions, "rollout.jsonl"), unknown)?
+        let roots = scan_codex_roots(tmp.path(), tmp.join("codex")?)
+        let reading = island.scan.scan_codex(roots, scan_codex_day(), 0)
+        assert reading.status is .Unavailable
+        assert reading.counts.total == 0
+    }
+}
+
+test "codex malformed lines do not hide a readable record" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-codex-malformed")?
+        defer tmp.close_quiet()
+        let sessions = tmp.join("codex/sessions")?
+        std.sys.Fs.make_dir_all(sessions)?
+        let text = std.sys.Fs.read_text("fixtures/codex-malformed.jsonl")?
+        std.sys.write_text(std.path.join(sessions, "rollout.jsonl"), text)?
+        let roots = scan_codex_roots(tmp.path(), tmp.join("codex")?)
+        let reading = island.scan.scan_codex(roots, scan_codex_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 12
+    }
+}
+
+test "codex deleted sibling log does not invent a total" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-codex-gone")?
+        defer tmp.close_quiet()
+        let sessions = tmp.join("codex/sessions")?
+        std.sys.Fs.make_dir_all(sessions)?
+        let records = std.sys.Fs.read_text("fixtures/codex-records.jsonl")?
+        let keep = std.path.join(sessions, "keep.jsonl")
+        let gone = std.path.join(sessions, "gone.jsonl")
+        std.sys.write_text(keep, records)?
+        std.sys.write_text(gone, records)?
+        std.sys.Fs.remove(gone)?
+        let roots = scan_codex_roots(tmp.path(), tmp.join("codex")?)
+        let reading = island.scan.scan_codex(roots, scan_codex_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 134
+    }
+}
+
+test "codex scanner uses the local day offset" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-codex-offset")?
+        defer tmp.close_quiet()
+        let sessions = tmp.join("codex/sessions")?
+        std.sys.Fs.make_dir_all(sessions)?
+        let text = std.sys.Fs.read_text("fixtures/codex-boundary.jsonl")?
+        std.sys.write_text(std.path.join(sessions, "rollout.jsonl"), text)?
+        let roots = scan_codex_roots(tmp.path(), tmp.join("codex")?)
+        let reading = island.scan.scan_codex(roots, scan_codex_day(), 0 - 8 * 3600)
+        assert reading.status is .Ready
+        assert reading.counts.total == 9
+    }
+}
+
+test "codex huge unreadable log is unavailable" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-codex-huge")?
+        defer tmp.close_quiet()
+        let sessions = tmp.join("codex/sessions")?
+        std.sys.Fs.make_dir_all(sessions)?
+        let path = std.path.join(sessions, "huge.jsonl")
+        let chunk = Vec.filled<u8>(1024 * 1024, 120)
+        let i: u64 = 0
+        let body = std.bytes.Bytes.new()
+        while i < 65 {
+            body.push_bytes(chunk.view_of())
+            i += 1
+        }
+        std.sys.Fs.write(path, body.into_vec())?
+        let roots = scan_codex_roots(tmp.path(), tmp.join("codex")?)
+        let reading = island.scan.scan_codex(roots, scan_codex_day(), 0)
+        assert reading.status is .Unavailable
+        assert reading.counts.total == 0
+    }
+}

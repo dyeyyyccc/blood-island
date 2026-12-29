@@ -1,0 +1,258 @@
+namespace island.layout
+
+/// Screen geometry in macOS bottom-left logical points, matching Blood's
+/// `DisplayMetrics` on macOS.
+@derive(Copy, Show)
+pub struct Screen {
+    pub frame_x: f32
+    pub frame_y: f32
+    pub frame_w: f32
+    pub frame_h: f32
+    pub visible_x: f32
+    pub visible_y: f32
+    pub visible_w: f32
+    pub visible_h: f32
+    pub safe_top: f32
+    pub aux_left: f32
+    pub aux_right: f32
+    pub has_notch: bool
+}
+
+@derive(Copy, Show)
+pub struct Place {
+    pub origin_x: f32
+    pub origin_y: f32
+    pub window_w: f32
+    pub window_h: f32
+    pub pill_w: f32
+    pub pill_h: f32
+}
+
+pub const COLLAPSED_W: f32 = 292.0
+pub const COLLAPSED_H: f32 = 34.0
+pub const EXPANDED_W: f32 = 448.0
+pub const EXPANDED_H: f32 = 292.0
+pub const EXPANDED_RADIUS: f32 = 22.0
+pub const COLLAPSED_RADIUS: f32 = 16.0
+/// Extra window height reserved for the alert drip. The island itself stays `pill_h`.
+pub const DRIP_SLACK: f32 = 118.0
+/// Typical MacBook notch width used when the host reports a notch without ear widths.
+pub const NOTCH_FALLBACK_W: f32 = 200.0
+/// Keep collapsed contents this far from the camera on each side.
+pub const NOTCH_CLEAR: f32 = 10.0
+pub const ART_WING: f32 = 36.0
+
+priv const MIN_OVERLAP_W: f32 = 32.0
+priv const MIN_OVERLAP_H: f32 = 24.0
+/// Extra points past the host minimum so a 1 pt rounding error still overlaps.
+priv const OVERLAP_SLACK_H: f32 = 4.0
+
+/// Blood's macOS `set_panel_origin` rejects a frame that does not overlap the
+/// visible work area by at least 32×24 pt. The menu bar and notch sit above
+/// that area, so the overlay window is taller than the collapsed pill and the
+/// extra strip stays transparent.
+pub fn menu_bar_h(screen: island.layout.Screen) -> f32 {
+    let frame_top = screen.frame_y + screen.frame_h
+    let visible_top = screen.visible_y + screen.visible_h
+    let bar = frame_top - visible_top
+    if bar > 0.0 { bar } else { 0.0 }
+}
+
+pub fn collapsed_pill_h(screen: island.layout.Screen) -> f32 {
+    if screen.has_notch && screen.safe_top > 24.0 {
+        let h = screen.safe_top
+        if h < 28.0 { 28.0 } else if h > 42.0 { 42.0 } else { h }
+    } else {
+        island.layout.COLLAPSED_H
+    }
+}
+
+/// Window placement for a settled expand amount. Live spring sizes use `place_size`.
+pub fn window_place(screen: island.layout.Screen, expand: f32, pill_w: f32, pill_h: f32, settled: bool) -> island.layout.Place {
+    if settled && expand <= 0.0 { return island.layout.place(screen, 0.0) }
+    if settled && expand >= 1.0 { return island.layout.place(screen, 1.0) }
+    island.layout.place_size(screen, pill_w, pill_h)
+}
+
+pub fn place(screen: island.layout.Screen, expand: f32) -> island.layout.Place {
+    let t = island.layout.clamp01(expand)
+    let pill_h0 = island.layout.collapsed_pill_h(screen)
+    let closed_w = island.layout.collapsed_w(screen)
+    let pill_w = closed_w + (island.layout.EXPANDED_W - closed_w) * t
+    let pill_h = pill_h0 + (island.layout.EXPANDED_H - pill_h0) * t
+    island.layout.place_size(screen, pill_w, pill_h)
+}
+
+/// Place a window around an already sprung pill size. The spring may overshoot,
+/// so the window follows the live size and stays pinned to the top of the frame.
+/// Window width and height are ceiled to whole points so the host's integer
+/// resize cannot slide the overlay off the top centre.
+pub fn place_size(screen: island.layout.Screen, pill_w: f32, pill_h: f32) -> island.layout.Place {
+    let live_w = if pill_w > 0.0 { pill_w } else { 0.0 }
+    let live_h = if pill_h > 0.0 { pill_h } else { 0.0 }
+    let window_w = island.layout.ceil_pt(std.f32.max(live_w, island.layout.MIN_OVERLAP_W))
+    let bar = island.layout.menu_bar_h(screen)
+    let min_h = bar + island.layout.MIN_OVERLAP_H + island.layout.OVERLAP_SLACK_H
+    let raw_h = std.f32.max(live_h + island.layout.DRIP_SLACK, min_h)
+    let window_h = island.layout.ceil_pt(std.f32.max(raw_h, island.layout.MIN_OVERLAP_H))
+    let center_x = island.layout.center_x(screen)
+    let frame_top = screen.frame_y + screen.frame_h
+    let origin_x = center_x - window_w * 0.5
+    let origin_y = frame_top - window_h
+    let placed = island.layout.Place {
+        origin_x
+        origin_y
+        window_w
+        window_h
+        pill_w: live_w
+        pill_h: live_h
+    }
+    island.layout.keep_visible_overlap(screen, placed)
+}
+
+/// Bottom corner radius. Top corners stay square so the island joins the notch
+/// or the top of a display with no notch. Never more than half the shorter side.
+pub fn pill_radius(pill_w: f32, pill_h: f32, collapsed_h: f32) -> f32 {
+    let w = if pill_w > 0.0 { pill_w } else { 0.0 }
+    let h = if pill_h > 0.0 { pill_h } else { 0.0 }
+    let span = island.layout.EXPANDED_H - collapsed_h
+    let t = if span <= 0.0 { 1.0 } else { island.layout.clamp01((h - collapsed_h) / span) }
+    let closed = island.layout.COLLAPSED_RADIUS
+    let radius = closed + (island.layout.EXPANDED_RADIUS - closed) * t
+    let half_w = w * 0.5
+    let half_h = h * 0.5
+    let limit = if half_w < half_h { half_w } else { half_h }
+    if radius > limit { limit } else if radius < 0.0 { 0.0 } else { radius }
+}
+
+/// Per-corner radii `[tl, tr, br, bl]`: square at the top, rounded at the bottom.
+pub fn island_radii(radius: f32) -> ui.CornerRadii {
+    let r = if radius > 0.0 { radius } else { 0.0 }
+    ui.CornerRadii.new(0.0, 0.0, r, r)
+}
+
+pub fn notch_w(screen: island.layout.Screen) -> f32 {
+    if screen.has_notch && screen.aux_left > 0.0 && screen.aux_right > 0.0 {
+        let w = screen.frame_w - screen.aux_left - screen.aux_right
+        if w > 0.0 { w } else { island.layout.NOTCH_FALLBACK_W }
+    } else if screen.has_notch {
+        island.layout.NOTCH_FALLBACK_W
+    } else {
+        0.0
+    }
+}
+
+/// Closed pill width. Wider than the notch so album art and bars sit in the ears,
+/// never behind the camera.
+pub fn collapsed_w(screen: island.layout.Screen) -> f32 {
+    let notch = island.layout.notch_w(screen)
+    let need = notch + 2.0 * (island.layout.ART_WING + island.layout.NOTCH_CLEAR)
+    if need > island.layout.COLLAPSED_W { need } else { island.layout.COLLAPSED_W }
+}
+
+/// Left and right wing centres inside a collapsed pill of width `pill_w`.
+/// An `ART_WING`-wide item centred here stays `NOTCH_CLEAR` outside the camera
+/// and inside the pill edge.
+pub fn wing_centers(pill_w: f32, screen: island.layout.Screen) -> (f32, f32) {
+    let notch = island.layout.notch_w(screen)
+    let half = pill_w * 0.5
+    if notch <= 0.0 {
+        return (half * 0.42, pill_w - half * 0.42)
+    }
+    let half_art = island.layout.ART_WING * 0.5
+    let left_inner = half - notch * 0.5 - island.layout.NOTCH_CLEAR
+    let left = left_inner - half_art
+    let left_c = if left > half_art { left } else { half_art }
+    let right_inner = half + notch * 0.5 + island.layout.NOTCH_CLEAR
+    let right = right_inner + half_art
+    let right_limit = pill_w - half_art
+    let right_c = if right < right_limit { right } else { right_limit }
+    (left_c, right_c)
+}
+
+pub fn clamp01(x: f32) -> f32 {
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+priv fn center_x(screen: island.layout.Screen) -> f32 {
+    if screen.has_notch && screen.aux_left > 0.0 && screen.aux_right > 0.0 {
+        let left = screen.frame_x + screen.aux_left
+        let right = screen.frame_x + screen.frame_w - screen.aux_right
+        (left + right) * 0.5
+    } else {
+        screen.frame_x + screen.frame_w * 0.5
+    }
+}
+
+priv fn ceil_pt(x: f32) -> f32 {
+    if x <= 0.0 { 0.0 } else { std.f32.ceil(x) }
+}
+
+priv fn overlap_len(a0: f32, a1: f32, b0: f32, b1: f32) -> f32 {
+    let lo = if a0 > b0 { a0 } else { b0 }
+    let hi = if a1 < b1 { a1 } else { b1 }
+    let d = hi - lo
+    if d > 0.0 { d } else { 0.0 }
+}
+
+/// Keep the overlay on the top centre when that already overlaps the work
+/// area. If a skewed notch or a side Dock would miss the 32×24 pt host check,
+/// grow downward first so the top stays pinned, then nudge sideways only as
+/// far as the overlap rule requires.
+priv fn keep_visible_overlap(screen: island.layout.Screen, place: island.layout.Place) -> island.layout.Place {
+    if screen.visible_w <= 0.0 || screen.visible_h <= 0.0 { return place }
+    let frame_top = screen.frame_y + screen.frame_h
+    let vis_l = screen.visible_x
+    let vis_r = screen.visible_x + screen.visible_w
+    let vis_b = screen.visible_y
+    let vis_t = screen.visible_y + screen.visible_h
+    let window_w = place.window_w
+    let window_h = place.window_h
+    let origin_x = place.origin_x
+    let origin_y = place.origin_y
+    let need_w = if window_w < island.layout.MIN_OVERLAP_W { window_w } else { island.layout.MIN_OVERLAP_W }
+    let need_h = if window_h < island.layout.MIN_OVERLAP_H { window_h } else { island.layout.MIN_OVERLAP_H }
+    let ov_h = island.layout.overlap_len(origin_y, origin_y + window_h, vis_b, vis_t)
+    if ov_h < need_h {
+        let want_bottom = vis_t - need_h
+        let want_h = island.layout.ceil_pt(frame_top - want_bottom)
+        if want_h > window_h {
+            window_h = want_h
+            origin_y = frame_top - window_h
+        }
+    }
+    let ov_w = island.layout.overlap_len(origin_x, origin_x + window_w, vis_l, vis_r)
+    if ov_w < need_w && need_w > 0.0 {
+        let min_x = vis_l + need_w - window_w
+        let max_x = vis_r - need_w
+        if min_x <= max_x {
+            if origin_x < min_x { origin_x = min_x }
+            if origin_x > max_x { origin_x = max_x }
+        }
+    }
+    island.layout.Place {
+        origin_x
+        origin_y
+        window_w
+        window_h
+        pill_w: place.pill_w
+        pill_h: place.pill_h
+    }
+}
+
+pub fn fallback_screen() -> island.layout.Screen {
+    island.layout.Screen {
+        frame_x: 0.0
+        frame_y: 0.0
+        frame_w: 1280.0
+        frame_h: 800.0
+        visible_x: 0.0
+        visible_y: 70.0
+        visible_w: 1280.0
+        visible_h: 700.0
+        safe_top: 0.0
+        aux_left: 0.0
+        aux_right: 0.0
+        has_notch: false
+    }
+}

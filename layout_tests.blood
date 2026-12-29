@@ -1,0 +1,381 @@
+namespace island.layout
+
+fn vis_overlap_w(place: island.layout.Place, screen: island.layout.Screen) -> f32 {
+    let win_l = place.origin_x
+    let win_r = place.origin_x + place.window_w
+    let vis_l = screen.visible_x
+    let vis_r = screen.visible_x + screen.visible_w
+    let lo = if win_l > vis_l { win_l } else { vis_l }
+    let hi = if win_r < vis_r { win_r } else { vis_r }
+    let d = hi - lo
+    if d > 0.0 { d } else { 0.0 }
+}
+
+fn vis_overlap_h(place: island.layout.Place, screen: island.layout.Screen) -> f32 {
+    let win_b = place.origin_y
+    let win_t = place.origin_y + place.window_h
+    let vis_b = screen.visible_y
+    let vis_t = screen.visible_y + screen.visible_h
+    let lo = if win_b > vis_b { win_b } else { vis_b }
+    let hi = if win_t < vis_t { win_t } else { vis_t }
+    let d = hi - lo
+    if d > 0.0 { d } else { 0.0 }
+}
+
+fn assert_top_centre(place: island.layout.Place, screen: island.layout.Screen, center: f32) {
+    assert place.origin_y + place.window_h == screen.frame_y + screen.frame_h
+    assert place.origin_x + place.window_w * 0.5 == center
+}
+
+fn assert_work_overlap(place: island.layout.Place, screen: island.layout.Screen) {
+    let need_w = if place.window_w < 32.0 { place.window_w } else { 32.0 }
+    let need_h = if place.window_h < 24.0 { place.window_h } else { 24.0 }
+    assert vis_overlap_w(place, screen) >= need_w
+    assert vis_overlap_h(place, screen) >= need_h
+}
+
+fn assert_radius_inside(pill_w: f32, pill_h: f32, collapsed_h: f32) {
+    let radius = island.layout.pill_radius(pill_w, pill_h, collapsed_h)
+    assert radius >= 0.0
+    assert radius <= pill_w * 0.5
+    assert radius <= pill_h * 0.5
+}
+
+fn plain_1280() -> island.layout.Screen {
+    island.layout.Screen {
+        frame_x: 0.0
+        frame_y: 0.0
+        frame_w: 1280.0
+        frame_h: 800.0
+        visible_x: 0.0
+        visible_y: 70.0
+        visible_w: 1280.0
+        visible_h: 706.0
+        safe_top: 0.0
+        aux_left: 0.0
+        aux_right: 0.0
+        has_notch: false
+    }
+}
+
+test "plain display centres the pill and keeps the window overlapping the work area" {
+    let screen = island.layout.fallback_screen()
+    let place = island.layout.place(screen, 0.0)
+    assert place.pill_w == island.layout.collapsed_w(screen)
+    assert place.origin_x == (1280.0 - place.window_w) * 0.5
+    assert place.origin_y + place.window_h == 800.0
+    assert place.window_h >= island.layout.menu_bar_h(screen) + 28.0
+}
+
+test "no notch 1280x800 pins the collapsed overlay to the top centre" {
+    let screen = plain_1280()
+    let place = island.layout.place(screen, 0.0)
+    assert !screen.has_notch
+    assert place.pill_w == island.layout.collapsed_w(screen)
+    assert place.pill_h == island.layout.COLLAPSED_H
+    assert_top_centre(place, screen, 640.0)
+    assert_work_overlap(place, screen)
+    let open = island.layout.place(screen, 1.0)
+    assert_top_centre(open, screen, 640.0)
+    assert open.pill_w == island.layout.EXPANDED_W
+    assert open.origin_y + open.window_h == 800.0
+}
+
+test "notch centres the pill between the ears" {
+    let screen = island.layout.Screen {
+        frame_x: 0.0
+        frame_y: 0.0
+        frame_w: 1512.0
+        frame_h: 982.0
+        visible_x: 0.0
+        visible_y: 70.0
+        visible_w: 1512.0
+        visible_h: 874.0
+        safe_top: 37.0
+        aux_left: 656.0
+        aux_right: 656.0
+        has_notch: true
+    }
+    let place = island.layout.place(screen, 0.0)
+    let center = place.origin_x + place.window_w * 0.5
+    assert center == 756.0
+    assert island.layout.collapsed_pill_h(screen) == 37.0
+    assert place.origin_y + place.window_h == 982.0
+}
+
+test "notch centres the pill between unequal ears" {
+    let screen = island.layout.Screen {
+        frame_x: 0.0
+        frame_y: 0.0
+        frame_w: 1512.0
+        frame_h: 982.0
+        visible_x: 0.0
+        visible_y: 70.0
+        visible_w: 1512.0
+        visible_h: 874.0
+        safe_top: 37.0
+        aux_left: 620.0
+        aux_right: 700.0
+        has_notch: true
+    }
+    let left = screen.aux_left
+    let right = screen.frame_w - screen.aux_right
+    let notch_center = (left + right) * 0.5
+    assert notch_center == 716.0
+    assert notch_center != screen.frame_w * 0.5
+    let place = island.layout.place(screen, 0.0)
+    assert_top_centre(place, screen, notch_center)
+    assert_work_overlap(place, screen)
+    let open = island.layout.place(screen, 1.0)
+    assert_top_centre(open, screen, notch_center)
+}
+
+test "external display with frame origin offset stays on that display's top centre" {
+    let screen = island.layout.Screen {
+        frame_x: 1920.0
+        frame_y: -180.0
+        frame_w: 1920.0
+        frame_h: 1080.0
+        visible_x: 1920.0
+        visible_y: -110.0
+        visible_w: 1920.0
+        visible_h: 986.0
+        safe_top: 0.0
+        aux_left: 0.0
+        aux_right: 0.0
+        has_notch: false
+    }
+    let place = island.layout.place(screen, 0.0)
+    assert_top_centre(place, screen, 1920.0 + 960.0)
+    assert place.origin_x >= screen.frame_x
+    assert place.origin_x + place.window_w <= screen.frame_x + screen.frame_w
+    assert_work_overlap(place, screen)
+    let notched = island.layout.Screen {
+        frame_x: -1512.0
+        frame_y: 200.0
+        frame_w: 1512.0
+        frame_h: 982.0
+        visible_x: -1512.0
+        visible_y: 270.0
+        visible_w: 1512.0
+        visible_h: 874.0
+        safe_top: 37.0
+        aux_left: 600.0
+        aux_right: 712.0
+        has_notch: true
+    }
+    let notch_center = notched.frame_x + (notched.aux_left + (notched.frame_w - notched.aux_right)) * 0.5
+    let placed = island.layout.place(notched, 0.0)
+    assert_top_centre(placed, notched, notch_center)
+    assert_work_overlap(placed, notched)
+}
+
+test "resolution change from one size to another re-pins to the new top centre" {
+    let small = plain_1280()
+    let large = island.layout.Screen {
+        frame_x: 0.0
+        frame_y: 0.0
+        frame_w: 1920.0
+        frame_h: 1080.0
+        visible_x: 0.0
+        visible_y: 70.0
+        visible_w: 1920.0
+        visible_h: 986.0
+        safe_top: 0.0
+        aux_left: 0.0
+        aux_right: 0.0
+        has_notch: false
+    }
+    let before = island.layout.place(small, 0.0)
+    let after = island.layout.place(large, 0.0)
+    assert_top_centre(before, small, 640.0)
+    assert_top_centre(after, large, 960.0)
+    assert after.origin_x != before.origin_x
+    assert after.origin_y + after.window_h == 1080.0
+    assert_work_overlap(after, large)
+    let shrunk = island.layout.place(small, 1.0)
+    assert_top_centre(shrunk, small, 640.0)
+    assert shrunk.origin_y + shrunk.window_h == 800.0
+}
+
+test "collapsed window still overlapping the visible work area" {
+    let desktop = plain_1280()
+    let collapsed = island.layout.place(desktop, 0.0)
+    assert collapsed.window_h > collapsed.pill_h
+    assert_work_overlap(collapsed, desktop)
+    assert vis_overlap_h(collapsed, desktop) >= 24.0
+    let fullscreen = island.layout.Screen {
+        frame_x: 0.0
+        frame_y: 0.0
+        frame_w: 1280.0
+        frame_h: 800.0
+        visible_x: 0.0
+        visible_y: 0.0
+        visible_w: 1280.0
+        visible_h: 800.0
+        safe_top: 0.0
+        aux_left: 0.0
+        aux_right: 0.0
+        has_notch: false
+    }
+    let full = island.layout.place(fullscreen, 0.0)
+    assert island.layout.menu_bar_h(fullscreen) == 0.0
+    assert_top_centre(full, fullscreen, 640.0)
+    assert_work_overlap(full, fullscreen)
+    let notch = island.layout.Screen {
+        frame_x: 0.0
+        frame_y: 0.0
+        frame_w: 1512.0
+        frame_h: 982.0
+        visible_x: 0.0
+        visible_y: 0.0
+        visible_w: 1512.0
+        visible_h: 944.0
+        safe_top: 38.0
+        aux_left: 656.0
+        aux_right: 656.0
+        has_notch: true
+    }
+    let notch_place = island.layout.place(notch, 0.0)
+    assert notch_place.window_h >= island.layout.menu_bar_h(notch) + 24.0
+    assert_work_overlap(notch_place, notch)
+}
+
+test "bottom radius stays modest when collapsed and eases open" {
+    let collapsed = island.layout.pill_radius(292.0, 34.0, 34.0)
+    assert collapsed == island.layout.COLLAPSED_RADIUS
+    let open = island.layout.pill_radius(448.0, island.layout.EXPANDED_H, 34.0)
+    assert open == island.layout.EXPANDED_RADIUS
+    let mid = island.layout.pill_radius(370.0, 140.0, 34.0)
+    assert mid > collapsed
+    assert mid < 140.0 * 0.5
+    let radii = island.layout.island_radii(open)
+    assert radii.tl == 0.0
+    assert radii.tr == 0.0
+    assert radii.br == open
+    assert radii.bl == open
+}
+
+test "collapsed pill is wider than the notch so wings stay clear of the camera" {
+    let screen = island.layout.Screen {
+        frame_x: 0.0
+        frame_y: 0.0
+        frame_w: 1512.0
+        frame_h: 982.0
+        visible_x: 0.0
+        visible_y: 70.0
+        visible_w: 1512.0
+        visible_h: 874.0
+        safe_top: 37.0
+        aux_left: 656.0
+        aux_right: 656.0
+        has_notch: true
+    }
+    let notch = island.layout.notch_w(screen)
+    assert notch == 200.0
+    let w = island.layout.collapsed_w(screen)
+    assert w >= notch + 2.0 * island.layout.NOTCH_CLEAR
+    let wings = island.layout.wing_centers(w, screen)
+    assert wings.0 < (w - notch) * 0.5
+    assert wings.1 > (w + notch) * 0.5
+}
+
+test "square top corners stay square while the island morphs" {
+    let collapsed = island.layout.pill_radius(292.0, 34.0, 34.0)
+    let mid = island.layout.pill_radius(370.0, 140.0, 34.0)
+    let open = island.layout.pill_radius(448.0, island.layout.EXPANDED_H, 34.0)
+    let closed_r = island.layout.island_radii(collapsed)
+    let mid_r = island.layout.island_radii(mid)
+    let open_r = island.layout.island_radii(open)
+    assert closed_r.tl == 0.0
+    assert closed_r.tr == 0.0
+    assert closed_r.br == collapsed
+    assert closed_r.bl == collapsed
+    assert mid_r.tl == 0.0
+    assert mid_r.tr == 0.0
+    assert mid_r.br == mid
+    assert mid_r.bl == mid
+    assert open_r.tl == 0.0
+    assert open_r.tr == 0.0
+    assert open_r.br == open
+    assert open_r.bl == open
+    let flat = island.layout.island_radii(-4.0)
+    assert flat.tl == 0.0
+    assert flat.tr == 0.0
+    assert flat.br == 0.0
+    assert flat.bl == 0.0
+}
+
+test "notch wings keep art clear of the camera and inside the pill" {
+    let screen = island.layout.Screen {
+        frame_x: 0.0
+        frame_y: 0.0
+        frame_w: 1512.0
+        frame_h: 982.0
+        visible_x: 0.0
+        visible_y: 70.0
+        visible_w: 1512.0
+        visible_h: 874.0
+        safe_top: 37.0
+        aux_left: 656.0
+        aux_right: 656.0
+        has_notch: true
+    }
+    let notch = island.layout.notch_w(screen)
+    let w = island.layout.collapsed_w(screen)
+    assert w > notch
+    assert w >= notch + 2.0 * (island.layout.ART_WING + island.layout.NOTCH_CLEAR)
+    let wings = island.layout.wing_centers(w, screen)
+    let half_art = island.layout.ART_WING * 0.5
+    let notch_left = (w - notch) * 0.5
+    let notch_right = (w + notch) * 0.5
+    assert wings.0 - half_art >= 0.0
+    assert wings.0 + half_art <= notch_left - island.layout.NOTCH_CLEAR
+    assert wings.1 - half_art >= notch_right + island.layout.NOTCH_CLEAR
+    assert wings.1 + half_art <= w
+    let place = island.layout.place(screen, 0.0)
+    assert place.origin_y + place.window_h == screen.frame_y + screen.frame_h
+}
+
+test "plain display island still joins the top with square top corners" {
+    let screen = plain_1280()
+    let place = island.layout.place(screen, 0.0)
+    assert !screen.has_notch
+    assert island.layout.notch_w(screen) == 0.0
+    assert place.origin_y + place.window_h == screen.frame_y + screen.frame_h
+    let radius = island.layout.pill_radius(place.pill_w, place.pill_h, island.layout.collapsed_pill_h(screen))
+    let radii = island.layout.island_radii(radius)
+    assert radii.tl == 0.0
+    assert radii.tr == 0.0
+    assert radii.br == radius
+    assert radii.bl == radius
+    assert_top_centre(place, screen, 640.0)
+    assert_work_overlap(place, screen)
+}
+
+test "pill radius staying inside the shape" {
+    assert_radius_inside(292.0, 34.0, 34.0)
+    assert_radius_inside(292.0, 33.0, 33.0)
+    assert_radius_inside(448.0, 248.0, 34.0)
+    assert_radius_inside(448.0, 240.0, 34.0)
+    assert_radius_inside(370.0, 140.0, 34.0)
+    assert_radius_inside(40.0, 40.0, 32.0)
+    assert_radius_inside(20.0, 32.0, 32.0)
+    assert_radius_inside(24.0, 80.0, 32.0)
+    assert_radius_inside(448.0, 248.0, 33.0)
+    let square = island.layout.pill_radius(40.0, 40.0, 32.0)
+    assert square <= 20.0
+    let skinny = island.layout.pill_radius(20.0, 32.0, 32.0)
+    assert skinny <= 10.0
+}
+
+test "place_size keeps a fractional spring size on the top centre" {
+    let screen = plain_1280()
+    let place = island.layout.place_size(screen, 188.4, 32.2)
+    assert place.pill_w == 188.4
+    assert place.pill_h == 32.2
+    assert place.window_w == 189.0
+    assert place.window_h >= 33.0
+    assert_top_centre(place, screen, 640.0)
+    assert_work_overlap(place, screen)
+}

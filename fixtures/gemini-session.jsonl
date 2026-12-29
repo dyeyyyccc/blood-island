@@ -1,0 +1,6 @@
+{"sessionId":"synth-gemini","projectHash":"synth","startTime":"2026-04-08T12:00:00.000Z","lastUpdated":"2026-04-08T12:05:00.000Z"}
+{"id":"g1","timestamp":"2026-04-08T12:01:00.000Z","type":"gemini","model":"gemini-synth","tokens":{"input":120,"output":10,"cached":20,"thoughts":5,"tool":0,"total":135}}
+{"id":"g1","timestamp":"2026-04-08T12:01:00.000Z","type":"gemini","model":"gemini-synth","tokens":{"input":120,"output":10,"cached":20,"thoughts":5,"tool":0,"total":135}}
+{"id":"g2","timestamp":"2026-04-08T12:02:00.000Z","type":"user","content":"synthetic"}
+{"id":"g3","timestamp":"2026-04-07T12:03:00.000Z","type":"gemini","tokens":{"input":9,"output":1,"cached":0,"thoughts":0,"tool":0,"total":10}}
+{"id":"g4","timestamp":"2026-04-08T12:04:00.000Z","type":"gemini","content":"no tokens recorded"}
