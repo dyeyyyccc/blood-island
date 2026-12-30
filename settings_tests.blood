@@ -16,10 +16,6 @@ test "quit stays a short, findable label" {
     assert island.settings.quit_action_label() == "Quit"
 }
 
-test "the open island does not show a right-click hint" {
-    assert island.settings.closed_hint().is_empty()
-}
-
 test "menu keeps the shared open and muted fields" {
     let closed = island.settings.Menu { open: false, muted: false }
     let open_muted = island.settings.Menu { open: true, muted: true }

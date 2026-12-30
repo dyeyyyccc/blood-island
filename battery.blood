@@ -1,0 +1,66 @@
+namespace island.battery
+
+/// At or below this, a discharging battery takes the idle closed pill.
+pub const LOW_PCT: u64 = 20
+
+pub struct Battery {
+    pub pct: u64
+    pub plugged: bool
+    pub detail: str
+}
+
+pub fn low(b: Option<island.battery.Battery>) -> bool {
+    b is .Some(live) && !live.plugged && live.pct <= island.battery.LOW_PCT
+}
+
+/// Parse `pmset -g batt`. A Mac with no internal battery gives None.
+pub fn parse(text: str) -> Option<island.battery.Battery> {
+    for line in text.lines() {
+        if !line.contains("InternalBattery") { continue }
+        let parts = line.split(";")
+        if parts.len() < 2 { return .None }
+        let lead = parts[0].split("\t")
+        let pct = std.num.parse_u64(lead[lead.len() - 1].trim().replace("%", "")) catch {
+            std.Malformed { .. } => return .None
+            std.Overflow { .. } => return .None
+        }
+        if pct > 100 { return .None }
+        let plugged = text.contains("'AC Power'")
+        let clock = if parts.len() > 2 { island.battery.spoken_clock(parts[2].trim()) } else { "" }
+        let state = parts[1].trim()
+        let detail = if state == "charged" { "Fully charged" }
+            else if state == "charging" { if clock.is_empty() { "Charging" } else { "$clock to full" } }
+            else if plugged { "Plugged in" }
+            else if clock.is_empty() { "On battery" }
+            else { "$clock left" }
+        return .Some(island.battery.Battery { pct, plugged, detail })
+    }
+    .None
+}
+
+pub fn read() -> Option<island.battery.Battery> needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/pmset")
+    std.sys.timeout(mut cmd, 1000000000)
+    std.sys.arg(mut cmd, "-g")
+    std.sys.arg(mut cmd, "batt")
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return .None }
+    if out.timed_out { return .None }
+    island.battery.parse(out.stdout)
+}
+
+/// "1:05 remaining …" becomes "1h 5m". pmset prints 0:00 or "(no estimate)" when it does not know.
+priv fn spoken_clock(text: str) -> str {
+    let clock = text.split(" ")[0].split(":")
+    if clock.len() != 2 { return "" }
+    let hours = std.num.parse_u64(clock[0]) catch {
+        std.Malformed { .. } => return ""
+        std.Overflow { .. } => return ""
+    }
+    let mins = std.num.parse_u64(clock[1]) catch {
+        std.Malformed { .. } => return ""
+        std.Overflow { .. } => return ""
+    }
+    if hours == 0 && mins == 0 { return "" }
+    if hours == 0 { return "$mins min" }
+    "${hours}h ${mins}m"
+}

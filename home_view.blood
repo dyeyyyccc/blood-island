@@ -1,0 +1,176 @@
+namespace island.homeview
+
+priv const SIDE_W: f32 = 200.0
+priv const ART: f32 = 64.0
+
+/// Everything the Home page shows at a glance.
+pub struct Glance {
+    pub music: island.music.NowPlaying
+    pub art: ui.ImageId
+    pub timer: island.timer.Timer
+    pub usage: Option<island.usage.Report>
+    pub battery: Option<island.battery.Battery>
+    pub today: Option<std.time.Date>
+}
+
+pub fn draw(g: island.homeview.Glance, mut v: ui.View<island.Msg>, opacity: f32) {
+    v.row("home-page", ui.Box { w: .Fill, h: .Fill, gap: island.theme.GAP }) { mut v =>
+        island.homeview.draw_now_playing(g, mut v, opacity)
+        v.col("home-side", ui.Box { w: .Fixed { pt: island.homeview.SIDE_W }, h: .Fill, gap: 8.0 }) { mut v =>
+            if g.today is .Some(today) { island.homeview.draw_date(today, mut v, opacity) }
+            if g.battery is .Some(b) { island.homeview.draw_battery(b, mut v, opacity) }
+            v.row("home-chips", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 8.0 }) { mut v =>
+                let running = g.timer.phase is .Running
+                island.homeview.chip(
+                    mut v,
+                    "chip-timer",
+                    if running { "Pause timer" } else { "Start timer" },
+                    if running { "pause" } else { "timer" },
+                    island.timer.format_mmss(g.timer.remaining_ms),
+                    island.theme.timer(),
+                    if running { island.Msg.Pause } else { island.Msg.Start },
+                    opacity
+                )
+                island.homeview.chip(mut v, "chip-usage", "AI usage today", "spark", island.homeview.usage_label(g.usage), island.theme.usage(), .TabUsage, opacity)
+            }
+        }
+    }
+}
+
+pub fn usage_label(usage: Option<island.usage.Report>) -> str {
+    match usage {
+        .Some(report) => island.usage.compact(island.usageview.ready_sum(report).0)
+        .None => "…"
+    }
+}
+
+/// The five days centred on today.
+pub fn week_strip(today: std.time.Date) -> Vec<std.time.Date> {
+    let mid = std.time.days_from_civil(today)
+    let out: Vec<std.time.Date> = []
+    for step in 0..5 { out.push(std.time.civil_from_days(mid - 2 + step.to_i64())) }
+    out
+}
+
+pub fn month_name(month: u64) -> str {
+    match month {
+        1 => "January"
+        2 => "February"
+        3 => "March"
+        4 => "April"
+        5 => "May"
+        6 => "June"
+        7 => "July"
+        8 => "August"
+        9 => "September"
+        10 => "October"
+        11 => "November"
+        _ => "December"
+    }
+}
+
+priv fn draw_now_playing(g: island.homeview.Glance, mut v: ui.View<island.Msg>, opacity: f32) {
+    v.col("home-music", ui.Box { w: .Fill, h: .Fill, gap: 10.0, justify: .Center, pad: ui.Insets.xy(16.0, 12.0), style: v.style(island.theme.card(opacity)) }) { mut v =>
+        if !(g.music.status is .Playing | .Paused) {
+            island.musicview.draw_empty(g.music, mut v, opacity)
+            return
+        }
+        v.row("home-track", ui.Box { w: .Fill, gap: 14.0, align: .Center }) { mut v =>
+            island.musicview.draw_art(mut v, "home-art", island.homeview.ART, 12.0, g.art, opacity)
+            v.col("home-meta", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                v.text("home-title", ui.tokens.fit(island.music.status_title(g.music), 28, .Right), v.style(ui.Style {
+                    color: .Some(island.theme.ink())
+                    font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD)
+                    opacity
+                }))
+                v.text("home-artist", island.musicview.fitted_artist(g.music), v.style(ui.Style {
+                    color: .Some(island.theme.mute())
+                    font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+                    opacity
+                }))
+            }
+        }
+        // Open page, minus the side column, its gap, and this card's padding.
+        island.musicview.draw_progress(g.music, mut v, opacity, island.layout.PAGE_W - island.homeview.SIDE_W - island.theme.GAP - 32.0)
+        v.row("home-transport", ui.Box { w: .Fill, justify: .Center }) { mut v =>
+            island.musicview.draw_controls(g.music, mut v, opacity)
+        }
+    }
+}
+
+priv fn draw_date(today: std.time.Date, mut v: ui.View<island.Msg>, opacity: f32) {
+    v.col("home-date", ui.Box { w: .Fill, h: .Fill, gap: 6.0, justify: .Center, pad: ui.Insets.xy(12.0, 8.0), style: v.style(island.theme.card(opacity)) }) { mut v =>
+        v.row("date-head", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+            v.text("date-day", std.time.weekday_long(std.time.weekday(today)), v.style(ui.Style {
+                color: .Some(island.theme.ink())
+                font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+                opacity
+            }))
+            v.text("date-month", island.homeview.month_name(today.month.to_u64()), v.style(ui.Style {
+                color: .Some(island.theme.mute())
+                font: island.theme.caption_font()
+                opacity
+            }))
+        }
+        v.row("date-strip", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+            let ix: u64 = 0
+            for day in island.homeview.week_strip(today) {
+                island.homeview.draw_day(day, day == today, ix, mut v, opacity)
+                ix += 1
+            }
+        }
+    }
+}
+
+priv fn draw_day(day: std.time.Date, on: bool, ix: u64, mut v: ui.View<island.Msg>, opacity: f32) {
+    v.col_ix(ix, ui.Box { w: .Fixed { pt: 30.0 }, gap: 1.0, align: .Center }) { mut v =>
+        v.text("letter", std.time.weekday_short(std.time.weekday(day))[0..1], v.style(ui.Style {
+            color: .Some(island.theme.mute())
+            font: ui.Font.sized(10.0, ui.FACE_MEDIUM)
+            opacity
+        }))
+        v.col("number-plate", ui.Box {
+            w: .Fixed { pt: 24.0 }
+            h: .Fixed { pt: 24.0 }
+            align: .Center
+            justify: .Center
+            style: v.style(ui.Style { bg: .Some(if on { island.theme.ink() } else { ui.Color.clear() }), radius: 12.0, opacity })
+        }) { mut v =>
+            v.text("number", "${day.day.to_u64()}", v.style(ui.Style {
+                color: .Some(if on { island.theme.island() } else { island.theme.mute() })
+                font: ui.Font.sized(13.0, if on { ui.FACE_BOLD } else { ui.FACE_MEDIUM })
+                opacity
+            }))
+        }
+    }
+}
+
+priv fn draw_battery(b: island.battery.Battery, mut v: ui.View<island.Msg>, opacity: f32) {
+    v.row("home-battery", ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: v.style(island.theme.card(opacity)) }) { mut v =>
+        island.icons.draw_battery(mut v, "battery-mark", b, 24.0, opacity)
+        v.text("battery-pct", "${b.pct}%", v.style(ui.Style {
+            color: .Some(island.theme.ink())
+            font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+            opacity
+        }))
+        v.text("battery-detail", b.detail, v.style(ui.Style {
+            color: .Some(island.theme.mute())
+            font: island.theme.caption_font()
+            opacity
+        }))
+    }
+}
+
+priv fn chip(mut v: ui.View<island.Msg>, key: str, label: str, symbol: str, value: str, accent: ui.Color, msg: island.Msg, opacity: f32) {
+    v.stack(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("$key-face", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(island.theme.card_bg()), radius: 17.0, opacity }) }) { mut v =>
+            island.icons.draw(mut v, "$key-icon", symbol, 14.0, accent.with_alpha(opacity))
+            v.text("$key-value", value, v.style(ui.Style {
+                color: .Some(island.theme.ink())
+                font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+                opacity
+            }))
+        }
+        island.chrome.hit(mut v, "$key-hit", label, .Fill, .Fill, 17.0, msg, opacity)
+    }
+}

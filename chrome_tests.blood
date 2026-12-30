@@ -3,7 +3,7 @@ namespace island.chrome
 test "highlight rests on each tab index" {
     assert island.chrome.highlight_index(0.0) == 0.0
     assert island.chrome.highlight_index(1.0) == 1.0
-    assert island.chrome.highlight_index(2.0) == 2.0
+    assert island.chrome.highlight_index(3.0) == 3.0
     assert island.chrome.highlight_x(0.0) == 0.0
     let step = island.chrome.TAB_CHIP_W + island.chrome.TAB_GAP
     assert island.chrome.highlight_x(1.0) == step
@@ -15,9 +15,9 @@ test "highlight slides between tabs and clamps past the ends" {
     assert mid > island.chrome.highlight_x(0.0)
     assert mid < island.chrome.highlight_x(1.0)
     assert island.chrome.highlight_index(-0.4) == 0.0
-    assert island.chrome.highlight_index(2.8) == 2.0
+    assert island.chrome.highlight_index(3.8) == 3.0
     assert island.chrome.highlight_x(-1.0) == 0.0
-    assert island.chrome.highlight_x(3.0) == island.chrome.highlight_x(2.0)
+    assert island.chrome.highlight_x(4.0) == island.chrome.highlight_x(3.0)
     let eased = island.anim.tab_mix(0.0, 1.0, 0.4)
     let x = island.chrome.highlight_x(eased)
     assert x > 0.0
@@ -33,13 +33,14 @@ test "icon tabs stay evenly spaced and the highlight can sit between them" {
 }
 
 test "selected tab tint follows the nearest feature accent" {
-    assert island.chrome.highlight_tint(0.0) == island.theme.music()
-    assert island.chrome.highlight_tint(1.0) == island.theme.timer()
-    assert island.chrome.highlight_tint(2.0) == island.theme.usage()
+    assert island.chrome.highlight_tint(0.0) == island.theme.ink()
+    assert island.chrome.highlight_tint(1.0) == island.theme.music()
+    assert island.chrome.highlight_tint(2.0) == island.theme.timer()
+    assert island.chrome.highlight_tint(3.0) == island.theme.usage()
 }
 
-test "tab strip is wide enough for three chips and the sliding plate" {
+test "tab strip is wide enough for four chips and the sliding plate" {
     let strip = island.chrome.strip_w()
-    assert strip == 3.0 * island.chrome.TAB_CHIP_W + 2.0 * island.chrome.TAB_GAP
-    assert island.chrome.highlight_x(2.0) + island.chrome.TAB_CHIP_W == strip
+    assert strip == 4.0 * island.chrome.TAB_CHIP_W + 3.0 * island.chrome.TAB_GAP
+    assert island.chrome.highlight_x(3.0) + island.chrome.TAB_CHIP_W == strip
 }

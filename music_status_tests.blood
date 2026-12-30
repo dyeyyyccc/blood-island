@@ -77,3 +77,8 @@ test "error replies keep a detail and default when the detail is blank" {
     assert blank.status is .Error
     assert island.music.status_line(blank) == "Music query failed"
 }
+
+test "seek sets a whole-second position and ignores junk" {
+    assert island.music.command_script("seek:93").contains("set player position to 93\n")
+    assert island.music.command_script("seek:quit").contains("set player position to 0\n")
+}

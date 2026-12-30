@@ -2,6 +2,7 @@ namespace island.tabs
 
 @derive(Copy, Eq, Show)
 pub enum Tab {
+    Home
     Music
     Timer
     Usage
@@ -9,28 +10,42 @@ pub enum Tab {
 
 pub fn index(tab: island.tabs.Tab) -> u64 {
     match tab {
-        .Music => 0
-        .Timer => 1
-        .Usage => 2
+        .Home => 0
+        .Music => 1
+        .Timer => 2
+        .Usage => 3
     }
 }
 
 pub fn from_index(i: u64) -> island.tabs.Tab {
-    if i == 1 { return .Timer }
-    if i >= 2 { return .Usage }
-    .Music
+    if i == 1 { return .Music }
+    if i == 2 { return .Timer }
+    if i >= 3 { return .Usage }
+    .Home
 }
 
 pub fn accent(tab: island.tabs.Tab) -> ui.Color {
     match tab {
+        .Home => island.theme.ink()
         .Music => island.theme.music()
         .Timer => island.theme.timer()
         .Usage => island.theme.usage()
     }
 }
 
+/// Name used by `--demo-tab`.
+pub fn key(tab: island.tabs.Tab) -> str {
+    match tab {
+        .Home => "home"
+        .Music => "music"
+        .Timer => "timer"
+        .Usage => "usage"
+    }
+}
+
 pub fn label(tab: island.tabs.Tab) -> str {
     match tab {
+        .Home => "Home"
         .Music => "Music"
         .Timer => "Timer"
         .Usage => "AI usage"

@@ -1,26 +1,18 @@
 namespace island.alertview
 
-pub const DRIP_H: f32 = 118.0
+/// Drop, card and glow, from the bottom of the pill down.
+pub const DRIP_H: f32 = 152.0
 pub const DRIP_SCALE: u64 = 2
 pub const HANG_PILL_W: f32 = 284.0
 pub const HANG_PILL_H: f32 = 64.0
-pub const HANG_NECK: f32 = 26.0
+/// Gap between the pill and the card, filled by the hanging drop.
+pub const HANG_GAP: f32 = 64.0
 /// Room around the hanging card so the glow fades out before the image edge.
 pub const GLOW_PAD: f32 = 24.0
 priv const TICK_INK: u8 = 6
 
 pub fn accent(approval: bool) -> ui.Color {
     if approval { island.theme.needs_you() } else { island.theme.done() }
-}
-
-priv fn drip_hang(progress: f32) -> f32 {
-    island.layout.clamp01(progress)
-}
-
-priv fn shows_drip(active: bool, progress: f32, reduce_motion: bool) -> bool {
-    if reduce_motion { return false }
-    if !active { return false }
-    drip_hang(progress) > 0.0
 }
 
 pub fn headline(tool: str, approval: bool, input: bool) -> str {
@@ -37,51 +29,30 @@ pub fn subtitle(folder: str, input: bool) -> str {
 
 /// Open alert. Takes the page until it is dismissed or the hold ends.
 pub fn draw_takeover(tool: str, folder: str, approval: bool, input: bool, mut v: ui.View<island.Msg>, opacity: f32) {
-    island.alertview.draw_takeover_fit(tool, folder, approval, input, mut v, opacity, false, 292.0)
-}
-
-/// `compact` pins the alert to the top while the pill is still short.
-/// Folder and Dismiss wait until `pill_h` can hold them, so a morph frame
-/// cannot cut the project name or the button.
-pub fn draw_takeover_fit(tool: str, folder: str, approval: bool, input: bool, mut v: ui.View<island.Msg>, opacity: f32, compact: bool, pill_h: f32) {
-    let title = island.alertview.headline(tool, approval, input)
-    let show_detail = pill_h >= 228.0
-    v.col("alert-page", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center, justify: if compact { .Start } else { .Center } }) { mut v =>
-        if pill_h >= 88.0 && pill_h < 150.0 {
-            v.text("alert-title-compact", title, v.style(ui.Style {
-                color: .Some(island.theme.ink())
-                font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD)
-                opacity
-            }))
-        }
-        if pill_h >= 150.0 {
-            if approval || input {
-                island.alertview.draw_bang(mut v, opacity)
-            } else {
-                island.alertview.draw_tick(mut v, opacity)
-            }
-            v.text("alert-title", title, v.style(ui.Style {
-                color: .Some(island.theme.ink())
-                font: ui.Font.sized(24.0, ui.FACE_BOLD)
-                opacity
-            }))
-        }
-        if show_detail && !folder.is_empty() {
+    let waiting = approval || input
+    v.col("alert-page", ui.Box { w: .Fill, h: .Fill, gap: 7.0, align: .Center, justify: .Center, style: v.style(island.theme.card(opacity)) }) { mut v =>
+        if waiting { island.alertview.draw_bang(mut v, opacity) } else { island.alertview.draw_tick(mut v, opacity) }
+        v.text("alert-title", island.alertview.headline(tool, approval, input), v.style(ui.Style {
+            color: .Some(island.theme.ink())
+            font: ui.Font.sized(20.0, ui.FACE_BOLD)
+            opacity
+        }))
+        if !folder.is_empty() {
             v.text("alert-folder", folder, v.style(ui.Style {
                 color: .Some(island.theme.mute())
-                font: ui.Font.sized(15.0, ui.FACE_MEDIUM)
+                font: ui.Font.sized(14.0, ui.FACE_MEDIUM)
                 opacity
             }))
         }
-        if show_detail && (approval || input) {
+        if waiting {
             v.button_styled("dismiss", "Dismiss", v.style(ui.Style {
                 color: .Some(island.theme.ink())
                 bg: .Some(island.theme.chip())
                 hover_bg: .Some(island.theme.chip_hover())
-                radius: 12.0
-                font: island.theme.caption_font()
+                radius: 14.0
+                font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
                 opacity
-                pad: ui.Insets.xy(12.0, 5.0)
+                pad: ui.Insets.xy(16.0, 6.0)
             }), .Dismiss)
         }
     }
@@ -93,31 +64,12 @@ pub fn draw_banner(line: str, approval: bool, mut v: ui.View<island.Msg>, opacit
     island.alertview.draw_takeover(line, "", approval, false, mut v, opacity)
 }
 
-pub fn draw_drip(active: bool, progress: f32, mut v: ui.View<island.Msg>, opacity: f32) {
-    island.alertview.draw_drip_image(active, progress, false, island.layout.COLLAPSED_W, ui.ImageId.none(), mut v, opacity)
-}
-
-pub fn draw_drip_for(active: bool, progress: f32, reduce_motion: bool, pill_w: f32, mut v: ui.View<island.Msg>, opacity: f32) {
-    island.alertview.draw_drip_image(active, progress, reduce_motion, pill_w, ui.ImageId.none(), mut v, opacity)
-}
-
-/// Draw the uploaded drip image. A missing image draws nothing.
-pub fn draw_drip_image(active: bool, progress: f32, reduce_motion: bool, pill_w: f32, art: ui.ImageId, mut v: ui.View<island.Msg>, opacity: f32) {
-    if !shows_drip(active, progress, reduce_motion) { return }
-    if opacity <= 0.0 { return }
-    if art.is_none() { return }
-    let w = island.alertview.drip_draw_w(pill_w)
-    v.image_styled("alert-drip", ui.Size.new(w, island.alertview.DRIP_H), art, v.style(ui.Style { opacity }))
-}
-
-/// Hanging needs-you pill: neck and glow from the raster, copy on the black card.
-pub fn draw_hanging(tool: str, folder: str, approval: bool, input: bool, active: bool, progress: f32, reduce_motion: bool, pill_w: f32, art: ui.ImageId, mut v: ui.View<island.Msg>, opacity: f32) {
-    if !shows_drip(active, progress, reduce_motion) { return }
-    if opacity <= 0.0 { return }
-    let hang = drip_hang(progress)
-    let fade = opacity * hang
-    let w = island.alertview.drip_draw_w(pill_w)
-    let title = island.alertview.headline(tool, approval, input)
+/// Hanging request: the drop out of the notch, and the card under it that says who is asking.
+pub fn draw_hanging(tool: str, folder: str, input: bool, card: f32, card_art: ui.ImageId, drop_art: ui.ImageId, mut v: ui.View<island.Msg>) {
+    let w = island.alertview.HANG_PILL_W + 2.0 * island.alertview.GLOW_PAD
+    let h = island.alertview.HANG_PILL_H + 2.0 * island.alertview.GLOW_PAD
+    let fade = card
+    let title = island.alertview.headline(tool, true, input)
     let detail = island.alertview.subtitle(folder, input)
     v.stack("alert-hang", ui.Box {
         w: .Fixed { pt: w }
@@ -125,119 +77,100 @@ pub fn draw_hanging(tool: str, folder: str, approval: bool, input: bool, active:
         align: .Center
         justify: .Start
     }) { mut v =>
-        if !art.is_none() {
-            v.image_styled("alert-drip", ui.Size.new(w, island.alertview.DRIP_H), art, v.style(ui.Style { opacity: fade }))
-        }
-        v.col("alert-hang-copy", ui.Box {
-            w: .Fill
-            h: .Fill
-            align: .Center
-            justify: .Start
-            pad: ui.Insets { left: 0.0, right: 0.0, top: island.alertview.HANG_NECK * hang, bottom: 0.0 }
-        }) { mut v =>
-            v.col("alert-hang-pill", ui.Box {
-                w: .Fixed { pt: island.alertview.HANG_PILL_W }
-                h: .Fixed { pt: island.alertview.HANG_PILL_H }
-                gap: 4.0
-                align: .Start
-                justify: .Center
-                pad: ui.Insets.xy(12.0, 8.0)
-                style: v.style(ui.Style { opacity: fade })
+        if card > 0.0 {
+            v.col("alert-hang-copy", ui.Box {
+                w: .Fill
+                h: .Fill
+                align: .Center
+                justify: .Start
+                // Slides down the last few points as it appears.
+                pad: ui.Insets { left: 0.0, right: 0.0, top: island.alertview.HANG_GAP - island.alertview.GLOW_PAD - 10.0 * (1.0 - card), bottom: 0.0 }
             }) { mut v =>
-                v.row("alert-hang-head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                    if approval || input {
-                        island.alertview.draw_bang_sm(mut v, fade)
-                    } else {
-                        island.alertview.draw_tick(mut v, fade)
+                v.stack("alert-hang-card", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, align: .Center, justify: .Center }) { mut v =>
+                    if !card_art.is_none() {
+                        v.image_styled("alert-card", ui.Size.new(w, h), card_art, v.style(ui.Style { opacity: fade }))
                     }
-                    v.text("alert-hang-title", title, v.style(ui.Style {
-                        color: .Some(island.theme.ink())
-                        font: ui.Font.sized(15.0, ui.FACE_BOLD)
-                        opacity: fade
-                    }))
-                }
-                v.row("alert-hang-foot", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
-                    v.text("alert-hang-sub", detail, v.style(ui.Style {
-                        color: .Some(island.theme.mute())
-                        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
-                        opacity: fade
-                    }))
-                    if approval || input {
-                        v.button_styled("dismiss", "Dismiss", v.style(ui.Style {
-                            color: .Some(island.theme.ink())
-                            bg: .Some(island.theme.chip())
-                            hover_bg: .Some(island.theme.chip_hover())
-                            radius: 12.0
-                            font: island.theme.caption_font()
-                            opacity: fade
-                            pad: ui.Insets.xy(10.0, 4.0)
-                        }), .Dismiss)
+                    // A stack pins its children top left, so each layer centres itself.
+                    v.col("alert-hang-words", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        island.alertview.draw_hanging_copy(title, detail, mut v, fade)
                     }
                 }
+            }
+        }
+        if !drop_art.is_none() {
+            v.col("alert-hang-drop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Start }) { mut v =>
+                v.image("alert-drop", ui.Size.new(island.drip.DROP_W, island.drip.DROP_H), drop_art)
             }
         }
     }
 }
 
-/// Raster a hanging black alert pill, a smooth neck, and a soft red glow.
-/// Returns straight RGBA8 at `DRIP_SCALE` pixels per point.
-/// Drawn width of the drip image, including the glow margin.
-pub fn drip_draw_w(pill_w: f32) -> f32 {
-    let w_pt = if pill_w > 48.0 { pill_w } else { 48.0 }
-    w_pt + 2.0 * island.alertview.GLOW_PAD
+priv fn draw_hanging_copy(title: str, detail: str, mut v: ui.View<island.Msg>, fade: f32) {
+    v.col("alert-hang-pill", ui.Box {
+        w: .Fixed { pt: island.alertview.HANG_PILL_W }
+        h: .Fixed { pt: island.alertview.HANG_PILL_H }
+        gap: 4.0
+        align: .Start
+        justify: .Center
+        pad: ui.Insets.xy(12.0, 8.0)
+        style: v.style(ui.Style { opacity: fade })
+    }) { mut v =>
+        v.row("alert-hang-head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            island.alertview.draw_bang_sm(mut v, fade)
+            v.text("alert-hang-title", title, v.style(ui.Style {
+                color: .Some(island.theme.ink())
+                font: ui.Font.sized(15.0, ui.FACE_BOLD)
+                opacity: fade
+            }))
+        }
+        v.row("alert-hang-foot", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("alert-hang-sub", detail, v.style(ui.Style {
+                color: .Some(island.theme.mute())
+                font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+                opacity: fade
+            }))
+            v.button_styled("dismiss", "Dismiss", v.style(ui.Style {
+                color: .Some(island.theme.ink())
+                bg: .Some(island.theme.chip())
+                hover_bg: .Some(island.theme.chip_hover())
+                radius: 12.0
+                font: island.theme.caption_font()
+                opacity: fade
+                pad: ui.Insets.xy(10.0, 4.0)
+            }), .Dismiss)
+        }
+    }
 }
 
-pub fn raster_drip(pill_w: f32, hang: f32) -> std.bytes.Bytes {
-    let w_pt = island.alertview.drip_draw_w(pill_w)
-    let w = (w_pt * island.alertview.DRIP_SCALE.to_f32()).to_u64()
-    let h = (island.alertview.DRIP_H * island.alertview.DRIP_SCALE.to_f32()).to_u64()
+/// Raster the black card and its soft red glow, as straight RGBA8 at `DRIP_SCALE` pixels per point.
+pub fn raster_card() -> std.bytes.Bytes {
+    let size = island.alertview.raster_size()
+    let w = size.0
+    let h = size.1
     let out = std.bytes.Bytes.with_capacity(w * h * 4)
-    let t = island.layout.clamp01(hang)
     let scale = island.alertview.DRIP_SCALE.to_f32()
-    let cx = w.to_f32() * 0.5
-    let pill_hw = (island.alertview.HANG_PILL_W * 0.5) * scale
-    let pill_hh = (island.alertview.HANG_PILL_H * 0.5) * scale
-    let neck = island.alertview.HANG_NECK * t * scale
-    let pill_cy = neck + pill_hh
-    let pill_r = 22.0 * scale
-    let y: u64 = 0
-    while y < h {
-        let x: u64 = 0
-        while x < w {
-            let px = x.to_f32() + 0.5
-            let py = y.to_f32() + 0.5
-            let dist = island.alertview.shape_dist(px, py, cx, pill_cy, pill_hw, pill_hh, pill_r, neck, t, scale)
+    let hw = island.alertview.HANG_PILL_W * 0.5 * scale
+    let hh = island.alertview.HANG_PILL_H * 0.5 * scale
+    for y in 0..h {
+        for x in 0..w {
+            let dist = island.alertview.rrect_dist(x.to_f32() + 0.5, y.to_f32() + 0.5, w.to_f32() * 0.5, h.to_f32() * 0.5, hw, hh, 22.0 * scale)
             let cover = island.alertview.cover(dist)
-            let glow = island.alertview.glow_alpha(dist, scale)
-            let ga = glow * (1.0 - cover)
+            let ga = island.alertview.glow_alpha(dist, scale) * (1.0 - cover)
             let a = cover + ga
-            let r = if a <= 0.0 { 0.0 } else { (255.0 * ga) / a }
-            let g = if a <= 0.0 { 0.0 } else { (69.0 * ga) / a }
-            let b = if a <= 0.0 { 0.0 } else { (58.0 * ga) / a }
-            out.push_byte(island.alertview.byte(r))
-            out.push_byte(island.alertview.byte(g))
-            out.push_byte(island.alertview.byte(b))
+            let part = if a <= 0.0 { 0.0 } else { ga / a }
+            out.push_byte(island.alertview.byte(255.0 * part))
+            out.push_byte(island.alertview.byte(69.0 * part))
+            out.push_byte(island.alertview.byte(58.0 * part))
             out.push_byte(island.alertview.byte(a * 255.0))
-            x += 1
         }
-        y += 1
     }
     out
 }
 
-pub fn raster_size(pill_w: f32) -> (u64, u64) {
-    let w_pt = island.alertview.drip_draw_w(pill_w)
-    ((w_pt * island.alertview.DRIP_SCALE.to_f32()).to_u64(), (island.alertview.DRIP_H * island.alertview.DRIP_SCALE.to_f32()).to_u64())
-}
-
-priv fn shape_dist(px: f32, py: f32, cx: f32, pill_cy: f32, hw: f32, hh: f32, radius: f32, neck_h: f32, hang: f32, scale: f32) -> f32 {
-    let pill = island.alertview.rrect_dist(px, py, cx, pill_cy, hw, hh, radius)
-    let neck = island.alertview.neck_dist(px, py, cx, neck_h, hw, hang, scale)
-    // Smooth union so the neck melts into the card instead of meeting it on a flat edge.
-    let k = 16.0 * scale
-    let h = island.layout.clamp01(0.5 + 0.5 * (neck - pill) / k)
-    let mixed = neck + (pill - neck) * h
-    mixed - k * h * (1.0 - h)
+pub fn raster_size() -> (u64, u64) {
+    let scale = island.alertview.DRIP_SCALE
+    let pad = 2.0 * island.alertview.GLOW_PAD
+    ((island.alertview.HANG_PILL_W + pad).to_u64() * scale, (island.alertview.HANG_PILL_H + pad).to_u64() * scale)
 }
 
 priv fn rrect_dist(px: f32, py: f32, cx: f32, cy: f32, hw: f32, hh: f32, radius: f32) -> f32 {
@@ -255,31 +188,6 @@ priv fn rrect_dist(px: f32, py: f32, cx: f32, cy: f32, hw: f32, hh: f32, radius:
     let inner = if qx > qy { qx } else { qy }
     let inside = if inner < 0.0 { inner } else { 0.0 }
     outside + inside
-}
-
-priv fn neck_dist(px: f32, py: f32, cx: f32, neck_h: f32, pill_hw: f32, hang: f32, scale: f32) -> f32 {
-    let y0 = 0.0
-    let y1 = if neck_h > 1.0 { neck_h } else { 1.0 }
-    if py < y0 - 2.0 || py > y1 + 10.0 * scale { return 1000.0 }
-    let span = if y1 > y0 + 1.0 { y1 - y0 } else { 1.0 }
-    let u = island.layout.clamp01((py - y0) / span)
-    let top = (36.0 + 10.0 * hang) * scale
-    // Thick neck, a soft pinch, then a flare into the card's flat top.
-    let pinch = 0.34
-    let pinched = top - 8.0 * scale
-    let bot = pill_hw - 18.0 * scale
-    let half = if u < pinch {
-        let t = u / pinch
-        let ease = t * t * (3.0 - 2.0 * t)
-        top + (pinched - top) * ease
-    } else {
-        let t = (u - pinch) / (1.0 - pinch)
-        let ease = 0.5 - 0.5 * std.f32.cos(t * 3.1415927)
-        pinched + (bot - pinched) * ease
-    }
-    let dx = px - cx
-    let adx = if dx < 0.0 { 0.0 - dx } else { dx }
-    adx - half
 }
 
 priv fn cover(dist: f32) -> f32 {

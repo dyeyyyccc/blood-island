@@ -1,0 +1,33 @@
+namespace island.battery
+
+fn sample(source: str, rest: str) -> Option<island.battery.Battery> {
+    island.battery.parse("Now drawing from '$source'\n -InternalBattery-0 (id=22741091)\t$rest present: true\n")
+}
+
+test "discharging battery reports time left and goes low at 20 percent" {
+    let .Some(b) = sample("Battery Power", "18%; discharging; 1:05 remaining") else { assert false; return }
+    assert b.pct == 18
+    assert !b.plugged
+    assert b.detail == "1h 5m left"
+    assert island.battery.low(.Some(b))
+    assert !island.battery.low(sample("Battery Power", "21%; discharging; (no estimate)"))
+    assert !island.battery.low(sample("AC Power", "5%; charging; 2:00 remaining"))
+    assert !island.battery.low(.None)
+}
+
+test "plugged-in states read plainly" {
+    let .Some(charging) = sample("AC Power", "82%; charging; 0:45 remaining") else { assert false; return }
+    assert charging.plugged
+    assert charging.detail == "45 min to full"
+    let .Some(full) = sample("AC Power", "100%; charged; 0:00 remaining") else { assert false; return }
+    assert full.detail == "Fully charged"
+    let .Some(held) = sample("AC Power", "80%; AC attached; not charging") else { assert false; return }
+    assert held.detail == "Plugged in"
+    let .Some(unknown) = sample("Battery Power", "60%; discharging; (no estimate)") else { assert false; return }
+    assert unknown.detail == "On battery"
+}
+
+test "a Mac without a battery has no reading" {
+    assert island.battery.parse("Now drawing from 'AC Power'\n") is .None
+    assert island.battery.parse("") is .None
+}

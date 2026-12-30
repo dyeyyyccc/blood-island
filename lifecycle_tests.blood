@@ -25,6 +25,9 @@ test "ui flags stay on the window path and child modes stay off it" {
     assert ui_flag("--focus-seconds")
     assert ui_flag("--demo-sample")
     assert ui_flag("--demo-alert")
+    assert ui_flag("--demo-tab")
+    assert demo_tab(["--demo-sample", "--demo-tab", "usage"]) == "usage"
+    assert demo_tab(["--demo-tab"]).is_empty()
     assert !ui_flag("--scan-usage")
     assert !child_mode(["--demo-expanded"])
     assert !child_mode(["--demo-sample"])
@@ -324,4 +327,53 @@ test "successive alerts in one session can repeat and clear" {
             }
         }
     }
+}
+
+test "a request clears once its session log moves on, and stays while the log is still" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-answered")?
+        defer tmp.close_quiet()
+        let log = tmp.join("session.jsonl")?
+        std.sys.write_text(log, "waiting")?
+        let s = fresh_state(false, tmp.path(), tmp.path(), island.timer.fresh())
+        let payload = "{\"session_id\":\"one\",\"transcript_path\":\"$log\",\"hook_event_name\":\"PermissionRequest\"}"
+        let .Some(ev) = island.alerts.parse_hook("claude", payload) else { assert false; return }
+        ev.at_ms = std.time.wall_ns() / 1000000
+        receive_alert(mut s, ev, now_ms())
+        s.waiting = [ev.clone()]
+        drop_answered(mut s)
+        assert s.approval is .Some(_)
+        assert s.waiting.len() == 1
+        // Same log, but the request is now older than the last line written to it.
+        ev.at_ms -= 60000
+        s.approval = .Some(ev.clone())
+        s.waiting = [ev]
+        drop_answered(mut s)
+        assert s.approval is .None
+        assert s.alert_line.is_empty()
+        assert s.waiting.is_empty()
+    }
+}
+
+test "a cleared request drops, and its card keeps its words while it fades" {
+    let s = fresh_state(false, "/tmp/island-drip", "/tmp/island-drip-state", island.timer.fresh())
+    let payload = "{\"session_id\":\"one\",\"cwd\":\"/p/app\",\"hook_event_name\":\"PermissionRequest\"}"
+    let .Some(ev) = island.alerts.parse_hook("claude", payload) else { assert false; return }
+    s.want_open = false
+    show_alert(mut s, ev, 1000)
+    s.want_open = false
+    for _ in 0..200 { step_drip(mut s, 0.016) }
+    assert s.drip.phase is .Hang
+    clear_alert(mut s)
+    s.want_open = false
+    step_drip(mut s, 0.016)
+    assert s.drip.card > 0.0
+    assert s.card_tool == "Claude Code"
+    for _ in 0..200 { step_drip(mut s, 0.016) }
+    assert !island.drip.visible(s.drip)
+    // Reduce Motion and the open island never show the drop.
+    show_alert(mut s, ev, 1000)
+    s.reduce_motion = true
+    step_drip(mut s, 0.016)
+    assert !island.drip.visible(s.drip)
 }

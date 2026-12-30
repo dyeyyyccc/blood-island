@@ -1,0 +1,50 @@
+namespace island.drip
+
+fn run(d: island.drip.Drip, secs: f32, want: bool) -> island.drip.Drip {
+    let now = d
+    let left = secs
+    while left > 0.0 {
+        now = island.drip.step(now, 0.016, want)
+        left -= 0.016
+    }
+    now
+}
+
+test "a request seeps, hangs until answered, then falls once and is gone" {
+    let d = run(island.drip.off(), 0.5, true)
+    assert d.phase is .Seep
+    assert d.card == 0.0
+    d = run(d, 2.0, true)
+    assert d.phase is .Hang
+    assert d.card == 1.0
+    assert !island.drip.moving(d)
+    d = run(d, 60.0, true)
+    assert d.phase is .Hang
+    d = run(d, 0.25, false)
+    assert d.phase is .Fall
+    assert d.card == 0.0
+    d = run(d, 1.0, false)
+    assert d.phase is .Off
+    assert !island.drip.visible(d)
+}
+
+test "an answer during the seep still ends in a fall, and a new request brings the drop back" {
+    let d = run(run(island.drip.off(), 0.4, true), 0.6, false)
+    assert d.phase is .Fall
+    d = run(d, 4.0, true)
+    assert d.phase is .Hang
+}
+
+test "every moment of the drip has a frame that unpacks" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read("macos/drip.bin")?
+        for n in 0..island.drip.FRAMES {
+            assert island.drip.pixels(file.view_of(), n) is .Some(_)
+        }
+        assert island.drip.pixels(file.view_of(), island.drip.FRAMES) is .None
+        assert island.drip.pixels(file.view_of()[0..5000], 100) is .None
+        let last = island.drip.Drip { phase: .Fall, at: 9.0, card: 0.0 }
+        assert island.drip.frame(last) == .Some(island.drip.FRAMES - 1)
+        assert island.drip.frame(island.drip.off()) is .None
+    }
+}

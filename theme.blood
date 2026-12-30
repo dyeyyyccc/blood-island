@@ -10,16 +10,19 @@ pub fn done() -> ui.Color { ui.Color.srgb(48u8, 209u8, 88u8, 1.0) }
 pub fn ink() -> ui.Color { ui.Color.srgb(245u8, 245u8, 247u8, 1.0) }
 pub fn mute() -> ui.Color { ui.Color.srgb(168u8, 168u8, 176u8, 1.0) }
 pub fn island() -> ui.Color { ui.Color.srgb(0u8, 0u8, 0u8, 1.0) }
-pub fn chip() -> ui.Color { ui.Color.srgb(28u8, 28u8, 30u8, 1.0) }
-pub fn chip_hover() -> ui.Color { ui.Color.srgb(44u8, 44u8, 48u8, 1.0) }
+/// Bento cards sit on the black island. Controls on a card use the lighter chip.
+pub fn card_bg() -> ui.Color { ui.Color.srgb(24u8, 24u8, 27u8, 1.0) }
+pub fn card(opacity: f32) -> ui.Style { ui.Style { bg: .Some(island.theme.card_bg()), radius: 16.0, clip_children: true, opacity } }
+pub fn chip() -> ui.Color { ui.Color.srgb(44u8, 44u8, 48u8, 1.0) }
+pub fn chip_hover() -> ui.Color { ui.Color.srgb(62u8, 62u8, 67u8, 1.0) }
 pub fn track() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.18) }
 
-pub const TITLE: f32 = 24.0
+pub const TITLE: f32 = 20.0
 pub const BODY: f32 = 14.0
 pub const CAPTION: f32 = 12.0
 pub const DIGITS: f32 = 44.0
 pub const TAB: f32 = 32.0
-pub const ART: f32 = 128.0
+pub const ART: f32 = 142.0
 pub const ART_MINI: f32 = 18.0
 pub const PAD_X: f32 = 18.0
 pub const PAD_Y: f32 = 12.0

@@ -91,7 +91,9 @@ test "unavailable stays labelled and is not treated as zero tokens" {
         missing("Gemini CLI"),
         missing("OpenCode")
     )
-    assert island.usageview.counted_sum(page) is .None
+    let total = island.usageview.ready_sum(page)
+    assert total.0 == 40
+    assert island.usageview.coverage_label(total.1, island.usageview.installed_count(page)) == "1 of 3 tools readable"
     assert island.usageview.value_label(page.cursor) == "unavailable"
 }
 
@@ -105,11 +107,11 @@ test "empty installed set says so and has no total" {
     )
     assert island.usageview.installed_count(page) == 0
     assert island.usageview.peak(page) == 0
-    assert island.usageview.counted_sum(page) is .None
+    assert island.usageview.ready_sum(page).1 == 0
     assert island.usageview.empty_copy() == "No AI tools installed"
 }
 
-test "counted sum is today's ready tokens only when every shown tool is ready" {
+test "the total sums ready tools and says how many it covers" {
     let page = report(
         ready("Claude Code", 20),
         ready("Codex", 10),
@@ -117,11 +119,12 @@ test "counted sum is today's ready tokens only when every shown tool is ready" {
         missing("Gemini CLI"),
         missing("OpenCode")
     )
-    let .Some(sum) = island.usageview.counted_sum(page) else {
-        assert false
-        return
-    }
-    assert sum == 30
-    assert island.usageview.counted_label(sum) == "30 tokens"
-    assert island.usageview.counted_label(22344) == "22,344 tokens"
+    let total = island.usageview.ready_sum(page)
+    assert total.0 == 30
+    assert island.usageview.coverage_label(total.1, 2) == "from 2 tools"
+    assert island.usageview.coverage_label(1, 1) == "from 1 tool"
+    assert island.usage.compact(987) == "987"
+    assert island.usage.compact(22344) == "22.3K"
+    assert island.usage.compact(1200000) == "1.2M"
+    assert island.usage.compact(4000000000) == "4.0B"
 }

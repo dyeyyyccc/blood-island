@@ -19,9 +19,6 @@ pub fn mute_status_label(muted: bool) -> str {
     if muted { "Alerts muted" } else { "Alerts on" }
 }
 
-/// The open island no longer shows a right-click hint.
-pub fn closed_hint() -> str { "" }
-
 pub fn draw_menu(menu: island.settings.Menu, mut v: ui.View<island.Msg>, opacity: f32) {
     let open = menu.open
     let ink = if open { island.theme.ink() } else { island.theme.mute() }
@@ -44,40 +41,33 @@ pub fn draw_menu(menu: island.settings.Menu, mut v: ui.View<island.Msg>, opacity
     v.on_right_click(.Settings)
 }
 
-pub fn draw_actions(menu: island.settings.Menu, mut v: ui.View<island.Msg>, opacity: f32) {
-    if !menu.open { return }
-    v.row("settings-actions", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .End }) { mut v =>
-        v.text("settings-status", island.settings.mute_status_label(menu.muted), v.style(ui.Style {
-            color: .Some(island.theme.mute())
-            font: island.theme.caption_font()
-            opacity
-        }))
-        v.button_styled("mute", island.settings.mute_action_label(menu.muted), v.style(ui.Style {
-            color: .Some(island.theme.ink())
-            bg: .Some(island.theme.chip())
-            hover_bg: .Some(island.theme.chip_hover())
-            radius: 10.0
-            font: island.theme.caption_font()
-            opacity
-            pad: ui.Insets.xy(8.0, 4.0)
-        }), .Mute)
-        v.button_styled("setup", "Set up…", v.style(ui.Style {
-            color: .Some(island.theme.ink())
-            bg: .Some(island.theme.chip())
-            hover_bg: .Some(island.theme.chip_hover())
-            radius: 10.0
-            font: island.theme.caption_font()
-            opacity
-            pad: ui.Insets.xy(8.0, 4.0)
-        }), .Setup)
-        v.button_styled("quit", island.settings.quit_action_label(), v.style(ui.Style {
-            color: .Some(island.theme.ink())
-            bg: .Some(island.theme.chip())
-            hover_bg: .Some(island.theme.chip_hover())
-            radius: 10.0
-            font: island.theme.caption_font()
-            opacity
-            pad: ui.Insets.xy(8.0, 4.0)
-        }), .Quit)
+/// Settings take the page: three large targets instead of a crowded row.
+pub fn draw_page(muted: bool, mut v: ui.View<island.Msg>, opacity: f32) {
+    v.row("settings-page", ui.Box { w: .Fill, h: .Fill, gap: island.theme.GAP }) { mut v =>
+        island.settings.tile(mut v, "mute", island.settings.mute_action_label(muted), island.settings.mute_status_label(muted), "bell", if muted { island.theme.mute() } else { island.theme.done() }, .Mute, opacity)
+        island.settings.tile(mut v, "setup", "Set up…", "Music, AI tools, login", "gear", island.theme.usage(), .Setup, opacity)
+        island.settings.tile(mut v, "quit", island.settings.quit_action_label(), "Close Blood Island", "power", island.theme.needs_you(), .Quit, opacity)
+    }
+}
+
+priv fn tile(mut v: ui.View<island.Msg>, key: str, label: str, detail: str, symbol: str, accent: ui.Color, msg: island.Msg, opacity: f32) {
+    v.stack(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("$key-face", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .Center, style: v.style(island.theme.card(opacity)) }) { mut v =>
+            v.col("$key-plate", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 48.0 }, style: v.style(ui.Style { bg: .Some(accent.with_alpha(0.16)), radius: 24.0, opacity }) }) { mut v =>
+                island.icons.draw_box(mut v, "$key-icon", symbol, 48.0, 22.0, accent.with_alpha(opacity))
+            }
+            v.spacer("$key-gap", .Fill, .Fixed { pt: 6.0 })
+            v.text("$key-label", label, v.style(ui.Style {
+                color: .Some(island.theme.ink())
+                font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+                opacity
+            }))
+            v.text("$key-detail", detail, v.style(ui.Style {
+                color: .Some(island.theme.mute())
+                font: island.theme.caption_font()
+                opacity
+            }))
+        }
+        island.chrome.hit(mut v, "$key-hit", label, .Fill, .Fill, 16.0, msg, opacity)
     }
 }

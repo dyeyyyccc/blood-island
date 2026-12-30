@@ -3,7 +3,7 @@ namespace island.chrome
 /// Compact icon tabs. Equal squares keep the highlight spacing even.
 pub const TAB_CHIP_W: f32 = 32.0
 pub const TAB_GAP: f32 = 8.0
-priv const TAB_LAST: f32 = 2.0
+priv const TAB_LAST: f32 = 3.0
 
 pub fn highlight_index(highlight: f32) -> f32 {
     if highlight < 0.0 { 0.0 } else if highlight > island.chrome.TAB_LAST { island.chrome.TAB_LAST } else { highlight }
@@ -14,14 +14,15 @@ pub fn highlight_x(highlight: f32) -> f32 {
 }
 
 pub fn strip_w() -> f32 {
-    3.0 * island.chrome.TAB_CHIP_W + 2.0 * island.chrome.TAB_GAP
+    (island.chrome.TAB_LAST + 1.0) * island.chrome.TAB_CHIP_W + island.chrome.TAB_LAST * island.chrome.TAB_GAP
 }
 
 /// Accent of the tab the highlight is nearest. The plate uses a dark tint of this colour.
 pub fn highlight_tint(highlight: f32) -> ui.Color {
     let live = island.chrome.highlight_index(highlight)
-    if live <= 1.0 { island.theme.music().mix_srgb(island.theme.timer(), live) }
-    else { island.theme.timer().mix_srgb(island.theme.usage(), live - 1.0) }
+    let left = live.to_u64()
+    let from = island.tabs.accent(island.tabs.from_index(left))
+    from.mix_srgb(island.tabs.accent(island.tabs.from_index(left + 1)), live - left.to_f32())
 }
 
 /// How strongly a tab is selected while the highlight slides. 1 on the tab, 0 a full step away.
@@ -31,7 +32,7 @@ pub fn tab_weight(highlight: f32, index: f32) -> f32 {
     if dist >= 1.0 { 0.0 } else { 1.0 - dist }
 }
 
-pub fn draw_tabs(mut v: ui.View<island.Msg>, tab: island.tabs.Tab, highlight: f32, opacity: f32) {
+pub fn draw_tabs(mut v: ui.View<island.Msg>, highlight: f32, opacity: f32) {
     let live = island.chrome.highlight_index(highlight)
     let x = island.chrome.highlight_x(live)
     let strip = island.chrome.strip_w()
@@ -40,7 +41,7 @@ pub fn draw_tabs(mut v: ui.View<island.Msg>, tab: island.tabs.Tab, highlight: f3
     v.stack("tabs", ui.Box {
         w: .Fixed { pt: strip }
         h: .Fixed { pt: island.theme.TAB }
-        style: v.style(ui.Style { bg: .Some(island.theme.chip()), radius: 12.0, clip_children: true, opacity: fade })
+        style: v.style(ui.Style { bg: .Some(island.theme.card_bg()), radius: 12.0, clip_children: true, opacity: fade })
     }) { mut v =>
         v.row("tab-rail", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
             v.decorative()
@@ -57,16 +58,17 @@ pub fn draw_tabs(mut v: ui.View<island.Msg>, tab: island.tabs.Tab, highlight: f3
             })
         }
         v.row("tab-items", ui.Box { w: .Fill, h: .Fill, gap: island.chrome.TAB_GAP, align: .Center }) { mut v =>
-            island.chrome.tab_chip(mut v, "tab-music", "Music", "music", .TabMusic, island.chrome.tab_weight(live, 0.0), island.theme.music(), fade)
-            island.chrome.tab_chip(mut v, "tab-timer", "Timer", "timer", .TabTimer, island.chrome.tab_weight(live, 1.0), island.theme.timer(), fade)
-            island.chrome.tab_chip(mut v, "tab-usage", "Usage", "spark", .TabUsage, island.chrome.tab_weight(live, 2.0), island.theme.usage(), fade)
+            island.chrome.tab_chip(mut v, "tab-home", "home", .Home, .TabHome, live, fade)
+            island.chrome.tab_chip(mut v, "tab-music", "music", .Music, .TabMusic, live, fade)
+            island.chrome.tab_chip(mut v, "tab-timer", "timer", .Timer, .TabTimer, live, fade)
+            island.chrome.tab_chip(mut v, "tab-usage", "spark", .Usage, .TabUsage, live, fade)
         }
     }
-    let _ = tab
 }
 
-fn tab_chip(mut v: ui.View<island.Msg>, key: str, label: str, symbol: str, msg: island.Msg, weight: f32, accent: ui.Color, opacity: f32) {
-    let ink = island.theme.mute().mix_srgb(accent, weight)
+fn tab_chip(mut v: ui.View<island.Msg>, key: str, symbol: str, tab: island.tabs.Tab, msg: island.Msg, highlight: f32, opacity: f32) {
+    let weight = island.chrome.tab_weight(highlight, island.tabs.index(tab).to_f32())
+    let ink = island.theme.mute().mix_srgb(island.tabs.accent(tab), weight)
     v.stack(key, ui.Box {
         w: .Fixed { pt: island.chrome.TAB_CHIP_W }
         h: .Fixed { pt: island.theme.TAB }
@@ -74,14 +76,19 @@ fn tab_chip(mut v: ui.View<island.Msg>, key: str, label: str, symbol: str, msg: 
         justify: .Center
     }) { mut v =>
         island.icons.draw_box(mut v, "$key-icon", symbol, island.chrome.TAB_CHIP_W, 16.0, ink.with_alpha(opacity))
-        // The word stays the accessibility name. The button sits above the mark so the click lands.
-        v.button_box("$key-hit", label, .Fixed { pt: island.chrome.TAB_CHIP_W }, .Fixed { pt: island.theme.TAB }, v.style(ui.Style {
-            color: .Some(ui.Color.clear())
-            bg: .Some(ui.Color.clear())
-            hover_bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.08))
-            radius: 10.0
-            font: ui.Font.sized(1.0, ui.FACE_SEMIBOLD)
-            opacity
-        }), msg)
+        island.chrome.hit(mut v, "$key-hit", island.tabs.label(tab), .Fixed { pt: island.chrome.TAB_CHIP_W }, .Fixed { pt: island.theme.TAB }, 10.0, msg, opacity)
     }
+}
+
+/// Clear button over a drawn face. The label stays the accessibility name, and
+/// the button sits above the mark so the click lands.
+pub fn hit(mut v: ui.View<island.Msg>, key: str, label: str, w: ui.Sizing, h: ui.Sizing, radius: f32, msg: island.Msg, opacity: f32) {
+    v.button_box(key, label, w, h, v.style(ui.Style {
+        color: .Some(ui.Color.clear())
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.10))
+        radius
+        font: ui.Font.sized(1.0, ui.FACE_SEMIBOLD)
+        opacity
+    }), msg)
 }
