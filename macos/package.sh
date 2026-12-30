@@ -13,12 +13,20 @@ blood build --release -o "$app/Contents/MacOS/island"
 cp macos/Info.plist "$app/Contents/"
 cp macos/Island.icns "$app/Contents/Resources/"
 identity=${SIGNING_IDENTITY:--}
+helper="$app/Contents/Helpers/Blood Island Setup.app"
+mkdir -p "$helper/Contents/MacOS" "$helper/Contents/Resources"
+swift build --package-path macos/Setup -c release --disable-automatic-resolution
+cp macos/Setup/.build/release/Setup "$helper/Contents/MacOS/"
+cp macos/Setup/Info.plist "$helper/Contents/"
+cp macos/Island.icns "$helper/Contents/Resources/"
+cp macos/Setup/.build/checkouts/SwiftTerm/LICENSE "$helper/Contents/Resources/SwiftTerm-LICENSE"
+codesign --force --sign "$identity" --options runtime "$helper"
 if [ "$identity" = "-" ]; then
     codesign --force --sign - --options runtime --entitlements macos/entitlements.plist "$app"
 else
     codesign --force --sign "$identity" --timestamp --options runtime --entitlements macos/entitlements.plist "$app"
 fi
-codesign --verify --strict "$app"
+codesign --verify --deep --strict "$app"
 ln -s /Applications "$volume/Applications"
 cp 'macos/Getting Started.txt' "$volume/"
 hdiutil create -quiet -volname 'Blood Island' -srcfolder "$volume" -fs HFS+ -format UDZO "$output"

@@ -6,6 +6,8 @@ A Dynamic Island-style overlay for a MacBook, written in [Blood](https://blood-l
 
 Download the disk image from the [latest GitHub release](https://github.com/dyeyyyccc/blood-island/releases/latest). Open it, drag **Blood Island.app** to **Applications**, eject the image, and open the installed app. The app runs on Apple silicon with macOS 15 or later. Each macOS user plays music in their own Music app and uses their own AI tools. The disk image includes a getting-started guide for alerts and login launch.
 
+In **0.1.4**, first launch opens setup. Reopen it from **Settings → Set up…**. Sign in with Music and installed AI tools, enable Claude Code or Codex hooks, and choose launch at login. Codex requires a separate trust decision in the setup panel. Missing tools have installation guides. Building the DMG requires Swift 6.2 or later and fetches the pinned SwiftTerm dependency.
+
 ## Build from source
 
 ### What you need

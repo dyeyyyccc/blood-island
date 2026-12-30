@@ -15,6 +15,7 @@ pub enum Msg {
     Next
     Prev
     Quit
+    Setup
     Mute
     Dismiss
     TabMusic
@@ -57,6 +58,7 @@ pub struct State {
     pending_music: str
     last_reduce_ms: u64
     home: str
+    setup_requested: bool
     alerts_muted: bool
     alert_until_ms: u64
     alert_line: str
@@ -379,6 +381,10 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } 
         .PlayPause => if music_controls_live(s) { s.pending_music = "playpause" }
         .Next => if music_controls_live(s) { s.pending_music = "next" }
         .Prev => if music_controls_live(s) { s.pending_music = "previous" }
+        .Setup => {
+            s.setup_requested = true
+            s.settings_open = false
+        }
         .Quit => cmds.quit()
         .Mute => {
             s.alerts_muted = !s.alerts_muted
@@ -730,6 +736,7 @@ fn fresh_state_demo(demo_open: bool, demo_sample: bool, demo_alert: str, work_di
         pending_music: ""
         last_reduce_ms: 0
         home: "/tmp"
+        setup_requested: false
         alerts_muted: false
         alert_until_ms: 0
         alert_line: ""
@@ -1032,6 +1039,24 @@ fn maybe_spawn(mut s: State, pending_music: str, mut music_job: Option<std.sys.I
     }
 }
 
+fn open_setup(work: str) -> Option<std.sys.IoChild> needs { std.sys.Fs, std.sys.Process } {
+    let exe = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return .None }
+    let dir = std.path.parent(exe) ?? ""
+    let app = std.path.join(dir, "../Helpers/Blood Island Setup.app")
+    let _ = std.sys.Fs.lstat(app) catch { std.sys.IoError { .. } => return .None }
+    let cmd = std.sys.command("/usr/bin/open")
+    std.sys.arg(mut cmd, app)
+    std.sys.arg(mut cmd, "--args")
+    std.sys.arg(mut cmd, work)
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stdin = .Null
+    opts.stdout = .Null
+    opts.stderr = .Null
+    opts.detached = true
+    let child = std.sys.spawn_io(cmd, opts) catch { std.sys.IoError { .. } => return .None }
+    .Some(child)
+}
+
 fn spawn_child(s: State, mode: str, arg: str, out_name: str) -> Option<std.sys.IoChild> needs { std.sys.Fs, std.sys.Process } {
     let out = std.path.join(s.work_dir, out_name)
     let removed = try {
@@ -1227,6 +1252,8 @@ pub fn main() -> u8 {
         let _ = made_alerts
         let music_job: Option<std.sys.IoChild> = .None
         let usage_job: Option<std.sys.IoChild> = .None
+        let setup_job: Option<std.sys.IoChild> = .None
+        s.setup_requested = !demo && !sample && focus_secs == 0 && demo_alert.is_empty() && read_job_text(std.path.join(island.alerts.support_dir(home), "setup-v1")) is .None
         while r.next(mut s, shell, draw, on) {
             if quit_signal_pending(signals) { break }
             let _ = r.with_window(.Island) { mut w =>
@@ -1241,10 +1268,17 @@ pub fn main() -> u8 {
                 let now_reduce = now_ms()
                 if s.last_reduce_ms == 0 || now_reduce - s.last_reduce_ms >= 1000 {
                     s.reduce_motion = island.motionpref.enabled(host_reduce)
+                    s.alerts_muted = island.alerts.muted(home)
                     s.last_reduce_ms = now_reduce
                 } else if host_reduce {
                     s.reduce_motion = true
                 }
+            }
+            setup_job = poll_job(move setup_job)
+            if s.setup_requested && setup_job is .None {
+                s.setup_requested = false
+                abort_job(move setup_job)
+                setup_job = open_setup(work)
             }
             music_job = poll_job(move music_job)
             usage_job = poll_job(move usage_job)
@@ -1269,6 +1303,7 @@ pub fn main() -> u8 {
             let pending = s.pending_music.clone()
             maybe_spawn(mut s, pending, mut music_job, mut usage_job)
         }
+        abort_job(move setup_job)
         abort_job(move music_job)
         abort_job(move usage_job)
         let _ = write_timer(s)

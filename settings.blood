@@ -61,6 +61,15 @@ pub fn draw_actions(menu: island.settings.Menu, mut v: ui.View<island.Msg>, opac
             opacity
             pad: ui.Insets.xy(8.0, 4.0)
         }), .Mute)
+        v.button_styled("setup", "Set up…", v.style(ui.Style {
+            color: .Some(island.theme.ink())
+            bg: .Some(island.theme.chip())
+            hover_bg: .Some(island.theme.chip_hover())
+            radius: 10.0
+            font: island.theme.caption_font()
+            opacity
+            pad: ui.Insets.xy(8.0, 4.0)
+        }), .Setup)
         v.button_styled("quit", island.settings.quit_action_label(), v.style(ui.Style {
             color: .Some(island.theme.ink())
             bg: .Some(island.theme.chip())
