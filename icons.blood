@@ -26,7 +26,51 @@ priv fn paint(mut c: ui.canvas.Ctx, kind: str, canvas: f32, glyph: f32, ink: ui.
     else if kind == "pause" { island.icons.pause(mut c, s, ox, oy, ink) }
     else if kind == "prev" { island.icons.prev(mut c, s, ox, oy, ink) }
     else if kind == "next" { island.icons.next(mut c, s, ox, oy, ink) }
+    else if kind == "home" { island.icons.home(mut c, s, ox, oy, ink) }
+    else if kind == "bell" { island.icons.bell(mut c, s, ox, oy, ink) }
+    else if kind == "power" { island.icons.power(mut c, s, ox, oy, ink) }
     else if kind == "reset" { island.icons.reset(mut c, s, ox, oy, ink) }
+}
+
+priv fn home(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    c.tri_solid(ui.canvas.Pt.new(ox + 8.0 * s, oy + 2.0 * s), ui.canvas.Pt.new(ox + 14.4 * s, oy + 8.2 * s), ui.canvas.Pt.new(ox + 1.6 * s, oy + 8.2 * s), ink, 0u32)
+    island.icons.bar(mut c, ox + 3.6 * s, oy + 8.2 * s, 3.2 * s, 5.4 * s, ink)
+    island.icons.bar(mut c, ox + 9.2 * s, oy + 8.2 * s, 3.2 * s, 5.4 * s, ink)
+    island.icons.bar(mut c, ox + 6.8 * s, oy + 8.2 * s, 2.4 * s, 1.6 * s, ink)
+}
+
+priv fn bell(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.5 * s, ink, caps: ui.CAP_ROUND }
+    c.arc(ui.canvas.Pt.new(ox + 8.0 * s, oy + 6.6 * s), 4.0 * s, 3.1415927, 6.2831855, st)
+    c.line(ui.canvas.Pt.new(ox + 4.0 * s, oy + 6.6 * s), ui.canvas.Pt.new(ox + 2.8 * s, oy + 11.4 * s), st)
+    c.line(ui.canvas.Pt.new(ox + 12.0 * s, oy + 6.6 * s), ui.canvas.Pt.new(ox + 13.2 * s, oy + 11.4 * s), st)
+    c.line(ui.canvas.Pt.new(ox + 2.8 * s, oy + 11.4 * s), ui.canvas.Pt.new(ox + 13.2 * s, oy + 11.4 * s), st)
+    c.line(ui.canvas.Pt.new(ox + 7.0 * s, oy + 13.8 * s), ui.canvas.Pt.new(ox + 9.0 * s, oy + 13.8 * s), st)
+}
+
+priv fn power(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.6 * s, ink, caps: ui.CAP_ROUND }
+    // A ring with its gap at the top for the stem.
+    c.arc(ui.canvas.Pt.new(ox + 8.0 * s, oy + 8.8 * s), 5.0 * s, -0.87, 4.01, st)
+    c.line(ui.canvas.Pt.new(ox + 8.0 * s, oy + 2.2 * s), ui.canvas.Pt.new(ox + 8.0 * s, oy + 7.6 * s), st)
+}
+
+/// Battery outline filled to the live charge. Red when low, green on power.
+pub fn draw_battery(mut v: ui.View<island.Msg>, key: str, b: island.battery.Battery, w: f32, opacity: f32) {
+    let h = w * 0.5
+    let low = b.pct <= island.battery.LOW_PCT && !b.plugged
+    let fill = if low { island.theme.needs_you() } else if b.plugged { island.theme.done() } else { island.theme.ink() }
+    let level = b.pct.to_f32() / 100.0
+    v.canvas_static(key, ui.Size.new(w, h), { mut c =>
+        let st = ui.canvas.StrokeStyle { width: 1.2, ink: island.theme.mute().with_alpha(0.7 * opacity), caps: ui.CAP_ROUND }
+        let r = w - 3.0
+        c.line(ui.canvas.Pt.new(1.0, 1.0), ui.canvas.Pt.new(r, 1.0), st)
+        c.line(ui.canvas.Pt.new(r, 1.0), ui.canvas.Pt.new(r, h - 1.0), st)
+        c.line(ui.canvas.Pt.new(r, h - 1.0), ui.canvas.Pt.new(1.0, h - 1.0), st)
+        c.line(ui.canvas.Pt.new(1.0, h - 1.0), ui.canvas.Pt.new(1.0, 1.0), st)
+        island.icons.bar(mut c, w - 1.8, h * 0.32, 1.6, h * 0.36, island.theme.mute().with_alpha(0.7 * opacity))
+        island.icons.bar(mut c, 2.8, 2.8, (r - 4.6) * level, h - 5.6, fill.with_alpha(opacity))
+    })
 }
 
 priv fn music(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {

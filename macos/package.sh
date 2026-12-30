@@ -11,7 +11,7 @@ app="$volume/Blood Island.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 blood build --release -o "$app/Contents/MacOS/island"
 cp macos/Info.plist "$app/Contents/"
-cp macos/Island.icns "$app/Contents/Resources/"
+cp macos/Island.icns macos/drip.bin "$app/Contents/Resources/"
 identity=${SIGNING_IDENTITY:--}
 helper="$app/Contents/Helpers/Blood Island Setup.app"
 mkdir -p "$helper/Contents/MacOS" "$helper/Contents/Resources"

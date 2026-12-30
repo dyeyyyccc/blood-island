@@ -6,7 +6,7 @@ A Dynamic Island-style overlay for a MacBook, written in [Blood](https://blood-l
 
 Download the disk image from the [latest GitHub release](https://github.com/dyeyyyccc/blood-island/releases/latest). Open it, drag **Blood Island.app** to **Applications**, eject the image, and open the installed app. The app runs on Apple silicon with macOS 15 or later. Each macOS user plays music in their own Music app and uses their own AI tools. The disk image includes a getting-started guide for alerts and login launch.
 
-In **0.1.4**, first launch opens setup. Reopen it from **Settings → Set up…**. Sign in with Music and installed AI tools, enable Claude Code or Codex hooks, and choose launch at login. Codex requires a separate trust decision in the setup panel. Missing tools have installation guides. Building the DMG requires Swift 6.2 or later and fetches the pinned SwiftTerm dependency.
+First launch opens setup. Reopen it from **Settings → Set up…**. Sign in with Music and installed AI tools, enable Claude Code or Codex hooks, and choose launch at login. Codex requires a separate trust decision in the setup panel. Missing tools have installation guides. Building the DMG requires Swift 6.2 or later and fetches the pinned SwiftTerm dependency.
 
 ## Build from source
 
@@ -43,7 +43,7 @@ blood build
 ./island
 ```
 
-The pill appears at the top of the screen, joined to the notch when the display has one. Hover it to expand. The open island shows one page at a time: **Music**, **Timer**, or **Usage**. Move the pointer away to collapse it.
+The pill appears at the top of the screen, joined to the notch when the display has one. Hover it to expand. The open island shows one page at a time: **Home**, **Music**, **Timer**, or **Usage**. Move the pointer away to collapse it.
 
 To package a release build from the checkout:
 
@@ -55,9 +55,11 @@ The packager ad-hoc signs local builds. Set `SIGNING_IDENTITY` to a Developer ID
 
 ## Screenshots
 
-The pictures below use invented sample data from `--demo-sample` and `--demo-alert`. They are not a real Music library, a real focus session, or real AI usage. The open pages show the small **Demo** label. `screenshots/music-closed.png` is the real empty Music page, with no sample data.
+The pictures below use invented sample data from `--demo-sample` and `--demo-alert`. They are not a real Music library, a real focus session, or real AI usage. The open pages show the small **Demo** label. `screenshots/music-empty.png` is the real empty Music page, with no sample data.
 
 ![Closed pill with sample music artwork and bars](screenshots/closed.png)
+
+![Sample home page with music, date, battery, timer, and AI usage](screenshots/home.png)
 
 ![Sample music page with invented artwork and a long title](screenshots/music.png)
 
@@ -73,7 +75,9 @@ The pictures below use invented sample data from `--demo-sample` and `--demo-ale
 
 ![Sample finished alert taking over the open island](screenshots/finished.png)
 
-![Music page when Music is closed](screenshots/music-closed.png)
+![Settings page](screenshots/settings.png)
+
+![Music page with nothing playing](screenshots/music-empty.png)
 
 To open it already expanded:
 
@@ -86,6 +90,12 @@ Developer sample data is off unless you ask for it. `--demo-sample` draws invent
 ```sh
 ./island --demo-sample
 ./island --demo-alert approval
+```
+
+To open on a given page, add `--demo-tab` with `home`, `music`, `timer`, `usage`, or `settings`:
+
+```sh
+./island --demo-sample --demo-tab usage
 ```
 
 To run a short focus timer, for example 8 seconds:
@@ -112,17 +122,23 @@ Island does not launch Music. If Music is closed, it says so.
 
 Accessibility permission is not required to use the pill. Screen recording tools used by developers are separate.
 
+## Home
+
+**Home** opens first. It shows the current track with its controls, today's date, the battery, the focus timer, and today's AI token total. Click the timer to start or pause it. Click the token total to open **Usage**.
+
+The battery reading comes from `pmset -g batt` every 30 seconds. When the battery is at 20% or lower and unplugged, the idle closed pill shows the charge in red. An alert, a timer, or music takes that space first. A Mac without a battery shows no battery card.
+
 ## Focus timer
 
-The default is 25 minutes. Open the **Timer** tab for the draining ring, **15m** / **25m** / **50m**, one **Start** or **Pause** button, and **Reset**. Presets do not change a running timer. While the timer is running, paused, or finished, the collapsed pill shows the countdown. After a restart, a timer that was running comes back paused.
+The default is 25 minutes. Open the **Timer** tab for the draining ring, the **5**, **15**, **25**, and **50 min** presets, **Start** or **Pause**, and **Reset**. Once a session has started, **+5 min** replaces the presets. It stops adding time at 99 minutes. While the timer is running, paused, or finished, the collapsed pill shows the countdown. After a restart, a timer that was running comes back paused.
 
 ## Apple Music
 
-When Music is playing or paused and the timer is idle, the collapsed pill shows mini artwork and moving bars. The bars settle into a line on pause. The **Music** tab shows large artwork, title, artist, a thin progress bar, and previous, play/pause, and next. If Music's scripting interface returns artwork, Island uses it. Otherwise it draws a neutral placeholder. A track with no artist shows the title alone. If Music is closed or stopped, the page says so.
+When Music is playing or paused and the timer is idle, the collapsed pill shows mini artwork and moving bars. The bars settle into a line on pause. The **Music** tab shows large artwork, title, artist, a seek bar, and previous, play/pause, and next. If Music's scripting interface returns artwork, Island uses it. Otherwise it draws a neutral placeholder. Click or drag the seek bar to move through the song. A track with no artist shows the title alone. If Music is closed or stopped, the page says so.
 
 ## AI usage
 
-The **Usage** tab shows today's usage for installed tools only: Claude Code, Codex, Cursor, Gemini CLI, and OpenCode. Missing tools stay hidden. If none are installed, the page says so. Meters compare those tools with each other. They are not a quota.
+The **Usage** tab shows today's usage for installed tools only: Claude Code, Codex, Cursor, Gemini CLI, and OpenCode. Missing tools stay hidden. If none are installed, the page says so. Meters compare those tools with each other. They are not a quota. The large figure adds up the tools Island can read, and says so when an installed tool is not included.
 
 Island only reads local files those tools already wrote. It does not read login tokens, cookies, or the keychain, and it does not call private APIs.
 
@@ -142,10 +158,10 @@ Alerts are off until you install them. Island never edits Claude Code or Codex s
 
 Island uses each tool's official hooks, not guesses from session logs:
 
-- Claude Code: `Stop` when a turn finishes, `PermissionRequest` when it is about to ask for approval, and `Notification` for `permission_prompt`, `idle_prompt`, `elicitation_dialog`, `elicitation_url_dialog`, and `agent_needs_input`. Claude Code documents `permission_prompt` as firing only after the prompt has waited about six seconds. `PermissionRequest` is the immediate approval signal. `idle_prompt` fires about 60 seconds after a finished turn if you have not typed.
+- Claude Code: `Stop` when a turn finishes, `PermissionRequest` when it is about to ask for approval, and `Notification` for `permission_prompt`, `elicitation_dialog`, `elicitation_url_dialog`, and `agent_needs_input`. Claude Code documents `permission_prompt` as firing only after the prompt has waited about six seconds. `PermissionRequest` is the immediate approval signal. Island ignores `idle_prompt`, because it only repeats a finished turn about 60 seconds later.
 - Codex: `Stop` when a turn finishes, and `PermissionRequest` when it is about to ask for approval. Codex `notify` only reports `agent-turn-complete`, so Island does not use it. Codex hooks do not document a separate "waiting for typed input" event, so Island cannot report that reliably.
 
-The hook reads the event, keeps only the tool name, the project folder name, and what happened, and exits immediately if Island is not running. It prints `{}` and never approves, denies, or types into the tool. Prompts, commands, and message text are not stored or shown.
+The hook reads the event, keeps only the tool name, the project folder name, the session id, the path of the session log, and what happened. For a Claude Code approval it also keeps the process ids of Claude and the commands it is already running. It exits immediately if Island is not running. It prints `{}` and never approves, denies, or types into the tool. Prompts, commands, and message text are not stored or shown.
 
 From the project directory, after `blood build`:
 
@@ -167,7 +183,7 @@ To remove only Island's hooks:
 ./island --alerts-remove --yes
 ```
 
-When an alert arrives, the pill opens with the tool, the project folder, and what happened, then closes itself. A needs-you alert drips a red blob under the island. An approval or input request stays until you dismiss it, the session ends, or that session finishes the turn. Open **Settings**, or right-click the pill, to mute alerts. Reduce Motion snaps the shape and skips the drip, burst, and slides.
+When an alert arrives, the pill opens with the tool, the project folder, and what happened, then closes itself. When a tool needs you, a drop of blood seeps out of the closed island and hangs above a card that says who is asking. It falls once the request is answered or dismissed. The drop is a set of rendered frames in `macos/drip.bin`; without that file only the card shows. An approval or input request stays until you answer it in the terminal, dismiss it, the session ends, or that session finishes the turn. Island notices an answer when the session log is next written, and checks only the log's modified time. For Claude Code it also clears within about a second of an approved command starting. Other approved tools, and Codex commands, clear when they finish. Another command starting in the same Claude session can clear an alert early. Open **Settings**, or right-click the pill, to mute alerts. Reduce Motion snaps the shape and skips the drip, burst, and slides.
 
 ## Motion
 

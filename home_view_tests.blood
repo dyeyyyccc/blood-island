@@ -1,0 +1,59 @@
+namespace island.homeview
+
+test "week strip centres today and crosses the year end" {
+    let days = island.homeview.week_strip(std.time.civil_from_days(std.time.days_from_civil(std.time.date(2026, 12, 31)?)))
+    assert days.len() == 5
+    assert days[0].day.to_u64() == 29
+    assert days[2].day.to_u64() == 31
+    assert days[3].year == 2027
+    assert days[3].month.to_u64() == 1
+    assert days[4].day.to_u64() == 2
+}
+
+test "usage chip waits for a report, then shows a short total" {
+    assert island.homeview.usage_label(.None) == "…"
+    assert island.homeview.usage_label(.Some(island.demo.usage())) == "22.3K"
+}
+
+struct Probe {
+    glance: island.homeview.Glance
+    seen: Vec<island.Msg>
+}
+
+fn probe_draw(s: Probe, mut v: ui.View<island.Msg>) {
+    v.col("root", ui.Box { w: .Fixed { pt: island.layout.PAGE_W }, h: .Fixed { pt: island.layout.PAGE_H } }) { mut v =>
+        island.homeview.draw(s.glance, mut v, 1.0)
+    }
+}
+
+fn probe_on(mut s: Probe, move msg: island.Msg, move cmds: ui.Cmds<island.Msg>) -> ui.Cmds<island.Msg> {
+    s.seen.push(msg)
+    cmds
+}
+
+test "home controls seek, play, start the timer, and open usage where they are drawn" {
+    let w = ui.Scene.open<island.Msg>(64, island.layout.PAGE_W, island.layout.PAGE_H)
+    let sh = ui.Window.headless(.Dark)
+    let app = Probe {
+        glance: island.homeview.Glance {
+            music: island.demo.music()
+            art: ui.ImageId.none()
+            timer: island.timer.fresh()
+            usage: .Some(island.demo.usage())
+            battery: .Some(island.demo.battery())
+            today: .Some(std.time.date(2026, 12, 31)?)
+        }
+        seen: []
+    }
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, probe_draw)
+    let targets: Vec<(f32, f32)> = [(187.0, 95.0), (187.0, 146.0), (432.0, 161.0), (535.0, 161.0)]
+    for at in targets {
+        w.input_with(mut app, .Down { x: at.0, y: at.1 }, probe_draw, probe_on)
+        w.input_with(mut app, .Up { x: at.0, y: at.1 }, probe_draw, probe_on)
+    }
+    assert app.seen.len() == 4
+    assert app.seen[0] is .Seek(permille) && permille > 480 && permille < 520
+    assert app.seen[1] is .PlayPause
+    assert app.seen[2] is .Start
+    assert app.seen[3] is .TabUsage
+}

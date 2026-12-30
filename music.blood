@@ -389,7 +389,9 @@ pub fn artwork_script(dest: str) -> str {
 }
 
 pub fn command_script(action: str) -> str {
+    let seek = if action.starts_with("seek:") { std.num.parse_u64(action.replace("seek:", "")) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 } } else { 0 }
     let body = match action {
+        _ if action.starts_with("seek:") => "set player position to $seek"
         "playpause" => "playpause"
         "next" => "next track"
         "previous" => "previous track"

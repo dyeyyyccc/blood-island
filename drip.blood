@@ -1,0 +1,132 @@
+namespace island.drip
+
+/// Rendered blood drip. `macos/drip.bin` holds the frames: a seep out of the
+/// notch, a loop that hangs while a request waits, and the fall once it clears.
+@derive(Copy, Eq)
+pub enum Phase {
+    Off
+    Seep
+    Hang
+    /// Answered, but the sway has to pass its rest pose before the drop can fall.
+    Settle
+    Fall
+}
+
+@derive(Copy)
+pub struct Drip {
+    pub phase: island.drip.Phase
+    /// Seconds into the phase.
+    pub at: f32
+    /// Opacity of the card that says who is asking.
+    pub card: f32
+}
+
+pub const DROP_W: f32 = 56.0
+pub const DROP_H: f32 = 132.0
+pub const FRAME_W: u64 = 112
+pub const FRAME_H: u64 = 264
+pub const SEEP_FRAMES: u64 = 123
+pub const HANG_FRAMES: u64 = 60
+pub const FALL_FRAMES: u64 = 51
+pub const FRAMES: u64 = 234
+/// The sway is slow, so a waiting alert redraws 20 times a second instead of 60.
+pub const HANG_TICK_MS: i64 = 50
+priv const FPS: f32 = 60.0
+priv const HANG_FPS: f32 = 20.0
+priv const HANG_SECS: f32 = 3.0
+/// The card arrives once the drop has formed.
+priv const CARD_AT: f32 = 1.1
+
+pub fn off() -> island.drip.Drip { island.drip.Drip { phase: .Off, at: 0.0, card: 0.0 } }
+
+pub fn hanging() -> island.drip.Drip { island.drip.Drip { phase: .Hang, at: 0.0, card: 1.0 } }
+
+pub fn visible(d: island.drip.Drip) -> bool { !(d.phase is .Off) || d.card > 0.0 }
+
+/// True while the drip needs every display frame. Hanging does not.
+pub fn moving(d: island.drip.Drip) -> bool {
+    d.phase is .Seep | .Settle | .Fall || d.card > 0.0 && d.card < 1.0
+}
+
+pub fn step(d: island.drip.Drip, dt: f32, want: bool) -> island.drip.Drip {
+    let next = d
+    let show = want && !(d.phase is .Settle | .Fall | .Off) && (d.phase is .Hang || d.at >= island.drip.CARD_AT)
+    next.card = island.layout.clamp01(if show { d.card + dt / 0.28 } else { d.card - dt / 0.2 })
+    match d.phase {
+        .Off => if want { next.phase = .Seep; next.at = 0.0 }
+        .Seep => {
+            // Answered early: hurry to a whole drop, since only a whole one can fall.
+            next.at = d.at + if want { dt } else { dt * 3.0 }
+            if next.at >= island.drip.SEEP_FRAMES.to_f32() / island.drip.FPS {
+                next.phase = if want { .Hang } else { .Fall }
+                next.at = 0.0
+            }
+        }
+        .Hang => {
+            next.at = d.at + dt
+            if next.at >= island.drip.HANG_SECS { next.at -= island.drip.HANG_SECS }
+            if !want { next.phase = .Settle }
+        }
+        .Settle => {
+            // Rest poses are at the start and the middle of the loop.
+            let half = island.drip.HANG_SECS * 0.5
+            next.at = d.at + dt * 8.0
+            if want {
+                next.phase = .Hang
+                if next.at >= island.drip.HANG_SECS { next.at -= island.drip.HANG_SECS }
+            } else if next.at >= island.drip.HANG_SECS || d.at < half && next.at >= half {
+                next.phase = .Fall
+                next.at = 0.0
+            }
+        }
+        .Fall => {
+            next.at = d.at + dt
+            if next.at >= island.drip.FALL_FRAMES.to_f32() / island.drip.FPS {
+                next.phase = .Off
+                next.at = 0.0
+            }
+        }
+    }
+    next
+}
+
+pub fn frame(d: island.drip.Drip) -> Option<u64> {
+    match d.phase {
+        .Off => .None
+        .Seep => .Some(island.drip.at_most((d.at * island.drip.FPS).to_u64(), island.drip.SEEP_FRAMES - 1))
+        .Hang | .Settle => .Some(island.drip.SEEP_FRAMES + island.drip.at_most((d.at * island.drip.HANG_FPS).to_u64(), island.drip.HANG_FRAMES - 1))
+        .Fall => .Some(island.drip.SEEP_FRAMES + island.drip.HANG_FRAMES + island.drip.at_most((d.at * island.drip.FPS).to_u64(), island.drip.FALL_FRAMES - 1))
+    }
+}
+
+priv fn at_most(n: u64, max: u64) -> u64 { if n > max { max } else { n } }
+
+/// Read the frames beside the packaged app, or from `macos/` in a source build.
+/// An empty result only loses the drop. The card still shows.
+pub fn load(exe: str) -> Vec<u8> needs { std.sys.Fs } {
+    let dir = std.path.parent(exe) ?? ""
+    for rel in ["../Resources/drip.bin", "macos/drip.bin"] {
+        let data = std.sys.Fs.read(std.path.join(dir, rel)) catch { std.sys.IoError { .. } => continue }
+        return data
+    }
+    []
+}
+
+/// Frame `n` as straight RGBA8. The file is one little-endian u32 length per
+/// frame, then each frame compressed with zlib.
+pub fn pixels(file: [u8], n: u64) -> Option<Vec<u8>> {
+    if n >= island.drip.FRAMES || file.len < island.drip.FRAMES * 4 { return .None }
+    let start = island.drip.FRAMES * 4
+    for i in 0..n { start += island.drip.length_at(file, i) }
+    let end = start + island.drip.length_at(file, n)
+    if end > file.len { return .None }
+    let want = island.drip.FRAME_W * island.drip.FRAME_H * 4
+    let opts = std.compress.deflate.Options { max_out: want, size_hint: want }
+    let out = std.compress.deflate.inflate_zlib(file[start..end], opts) catch { _ => return .None }
+    if out.len() == want { .Some(out) } else { .None }
+}
+
+priv fn length_at(file: [u8], i: u64) -> u64 {
+    let at = i * 4
+    file[at].to_u64() + file[at + 1].to_u64() * 256 + file[at + 2].to_u64() * 65536 + file[at + 3].to_u64() * 16777216
+}

@@ -30,12 +30,15 @@ pub struct Place {
 
 pub const COLLAPSED_W: f32 = 292.0
 pub const COLLAPSED_H: f32 = 34.0
-pub const EXPANDED_W: f32 = 448.0
-pub const EXPANDED_H: f32 = 292.0
-pub const EXPANDED_RADIUS: f32 = 22.0
+pub const EXPANDED_W: f32 = 620.0
+pub const EXPANDED_H: f32 = 254.0
+pub const EXPANDED_RADIUS: f32 = 30.0
+/// Open page inside the island. Pages keep this size while the pill morphs around them.
+pub const PAGE_W: f32 = 584.0
+pub const PAGE_H: f32 = 178.0
 pub const COLLAPSED_RADIUS: f32 = 16.0
 /// Extra window height reserved for the alert drip. The island itself stays `pill_h`.
-pub const DRIP_SLACK: f32 = 118.0
+pub const DRIP_SLACK: f32 = 152.0
 /// Typical MacBook notch width used when the host reports a notch without ear widths.
 pub const NOTCH_FALLBACK_W: f32 = 200.0
 /// Keep collapsed contents this far from the camera on each side.

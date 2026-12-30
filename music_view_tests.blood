@@ -16,7 +16,7 @@ test "closed pill prefers approval, then timer, then music" {
     assert island.musicview.collapsed_kind(paused, timer, .None) == "paused"
     timer.start(1)
     assert island.musicview.collapsed_kind(playing, timer, .None) == "timer"
-    let ev = island.alerts.Event { tool: "Claude Code", kind: .Approval, folder: "island", session: "s", key: "k" }
+    let ev = island.alerts.Event { tool: "Claude Code", kind: .Approval, folder: "island", session: "s", key: "k", transcript: "", at_ms: 0, host: 0, shells: "" }
     assert island.musicview.collapsed_kind(playing, timer, .Some(ev)) == "approval"
 }
 

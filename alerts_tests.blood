@@ -34,7 +34,7 @@ test "claude notification types map to approval or input" {
         return
     }
     assert a.kind is .Approval
-    let input = island.alerts.parse_hook("claude", "{\"session_id\":\"s\",\"cwd\":\"/p/app\",\"hook_event_name\":\"Notification\",\"notification_type\":\"idle_prompt\"}")
+    let input = island.alerts.parse_hook("claude", "{\"session_id\":\"s\",\"cwd\":\"/p/app\",\"hook_event_name\":\"Notification\",\"notification_type\":\"agent_needs_input\"}")
     let .Some(i) = input else {
         assert false
         return
@@ -42,16 +42,14 @@ test "claude notification types map to approval or input" {
     assert i.kind is .Input
     let ignored = island.alerts.parse_hook("claude", "{\"session_id\":\"s\",\"cwd\":\"/p/app\",\"hook_event_name\":\"Notification\",\"notification_type\":\"auth_success\"}")
     assert ignored is .None
+    // A finished turn was already announced. Its idle reminder is not a request.
+    assert island.alerts.parse_hook("claude", "{\"session_id\":\"s\",\"hook_event_name\":\"Notification\",\"notification_type\":\"idle_prompt\"}") is .None
 }
 
 test "hook parser rejects unknown tools and oversized payloads" {
     assert island.alerts.parse_hook("gemini", "{\"hook_event_name\":\"Stop\",\"cwd\":\"/p\"}") is .None
-    let big: str = ""
-    let n: u64 = 0
-    while n < island.alerts.MAX_HOOK_BYTES + 8 {
-        big.push("x")
-        n += 1
-    }
+    let big: str = "xxxxxxxx"
+    while big.len() <= island.alerts.MAX_HOOK_BYTES { big.push(big.clone()) }
     assert island.alerts.parse_hook("claude", big) is .None
 }
 
@@ -95,4 +93,35 @@ test "removal drops Island hooks and leaves the others" {
     }
     assert stripped.contains("keep-me")
     assert !stripped.contains("--alert")
+}
+
+test "a request that carries a large file edit still alerts" {
+    let body: str = "0123456789abcdef"
+    while body.len() < 200000 { body.push(body.clone()) }
+    let payload = "{\"session_id\":\"s\",\"transcript_path\":\"/tmp/s.jsonl\",\"cwd\":\"/p/app\",\"hook_event_name\":\"PermissionRequest\",\"tool_input\":{\"content\":\"$body\"}}"
+    let .Some(ev) = island.alerts.parse_hook("claude", payload) else { assert false; return }
+    assert ev.kind is .Approval
+    let .Some(back) = island.alerts.decode_event(island.alerts.encode_event(ev)) else { assert false; return }
+    assert back.transcript == "/tmp/s.jsonl"
+}
+
+test "closed pill words fit beside the notch" {
+    assert island.alerts.wing_tool("Claude Code") == "Claude"
+    assert island.alerts.wing_tool("Codex") == "Codex"
+    assert island.alerts.wing_ask(.Approval) == "approve"
+    assert island.alerts.wing_ask(.Input) == "reply"
+}
+
+test "only a command shell that was not there before counts as an approval" {
+    assert !island.alerts.has_new_shell("", "")
+    assert !island.alerts.has_new_shell("41,42", "42")
+    assert island.alerts.has_new_shell("41,42", "42,43")
+    assert island.alerts.has_new_shell("", "43")
+    let payload = "{\"session_id\":\"s\",\"cwd\":\"/p/app\",\"hook_event_name\":\"PermissionRequest\"}"
+    let .Some(ev) = island.alerts.parse_hook("claude", payload) else { assert false; return }
+    ev.host = 900
+    ev.shells = "41,42"
+    let .Some(back) = island.alerts.decode_event(island.alerts.encode_event(ev)) else { assert false; return }
+    assert back.host == 900
+    assert back.shells == "41,42"
 }

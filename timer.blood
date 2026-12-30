@@ -49,6 +49,20 @@ pub fn Timer.pause(mut t: island.timer.Timer, now_ms: u64) {
     t.phase = if t.remaining_ms == 0 { .Done } else { .Paused }
 }
 
+/// Longest countdown the five-column MM:SS face can show.
+pub const MAX_MS: u64 = 99 * 60 * 1000
+
+/// Add time to a started session. A session that would pass `MAX_MS` stays as it is.
+pub fn Timer.extend(mut t: island.timer.Timer, extra_ms: u64, now_ms: u64) {
+    t.tick(now_ms)
+    if !(t.phase is .Running | .Paused) { return }
+    if t.remaining_ms + extra_ms > island.timer.MAX_MS { return }
+    t.remaining_ms += extra_ms
+    t.duration_ms += extra_ms
+    t.remaining_at_anchor_ms = t.remaining_ms
+    t.anchor_ms = now_ms
+}
+
 pub fn Timer.reset(mut t: island.timer.Timer) {
     t.phase = .Idle
     t.remaining_ms = t.duration_ms

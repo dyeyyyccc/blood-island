@@ -11,13 +11,13 @@ test "feature accents match the redesign hex values" {
     assert island.theme.done() != usage
 }
 
-test "tab order is music, timer, usage" {
-    assert island.tabs.index(.Music) == 0
-    assert island.tabs.index(.Timer) == 1
-    assert island.tabs.index(.Usage) == 2
-    assert island.tabs.from_index(0) is .Music
-    assert island.tabs.from_index(1) is .Timer
-    assert island.tabs.from_index(2) is .Usage
+test "tab order is home, music, timer, usage" {
+    let i: u64 = 0
+    for tab in [island.tabs.Tab.Home, island.tabs.Tab.Music, island.tabs.Tab.Timer, island.tabs.Tab.Usage] {
+        assert island.tabs.index(tab) == i
+        assert island.tabs.from_index(i) == tab
+        i += 1
+    }
     assert island.tabs.slide_dir(.Music, .Timer) == 1.0
     assert island.tabs.slide_dir(.Usage, .Music) == -1.0
     assert island.tabs.slide_dir(.Timer, .Timer) == 0.0

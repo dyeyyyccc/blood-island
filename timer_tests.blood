@@ -313,3 +313,22 @@ test "format stays width-stable across the default range" {
     assert island.timer.format_mmss(10 * 60 * 1000) == "10:00"
     assert island.timer.format_mmss(25 * 60 * 1000) == "25:00"
 }
+
+test "adding time extends a started session from the live remaining time" {
+    let t = island.timer.with_duration(10 * 60)
+    t.extend(300000, 0)
+    assert t.duration_ms == 600000
+    t.start(1000)
+    t.extend(300000, 61000)
+    assert t.remaining_ms == 840000
+    t.tick(121000)
+    assert t.remaining_ms == 780000
+    t.pause(121000)
+    t.extend(300000, 500000)
+    assert t.phase is .Paused
+    assert t.remaining_ms == 1080000
+    let long = island.timer.with_duration(97 * 60)
+    long.start(0)
+    long.extend(300000, 0)
+    assert long.remaining_ms == 97 * 60 * 1000
+}

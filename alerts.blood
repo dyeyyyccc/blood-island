@@ -1,7 +1,10 @@
 namespace island.alerts
 
 pub const ALERT_HOLD_MS: u64 = 3500
-pub const MAX_HOOK_BYTES: u64 = 65536
+/// Payloads carry whole file edits and replies. Too small a cap silently loses the alert.
+pub const MAX_HOOK_BYTES: u64 = 16 * 1024 * 1024
+/// The request itself can reach the session log just after the hook runs.
+priv const ANSWER_GRACE_MS: i64 = 1500
 
 @derive(Copy, Eq)
 pub enum Kind {
@@ -17,6 +20,13 @@ pub struct Event {
     pub folder: str
     pub session: str
     pub key: str
+    /// Session log path. Only its modified time is read.
+    pub transcript: str
+    /// Wall clock when the island received it. Zero until then.
+    pub at_ms: i64
+    /// Claude process that asked, and the command shells it already had. Zero when unknown.
+    pub host: u64
+    pub shells: str
 }
 
 pub fn kind_name(kind: island.alerts.Kind) -> str {
@@ -62,12 +72,15 @@ pub fn parse_hook(tool: str, text: str) -> Option<island.alerts.Event> {
     let session_raw = cur.opt_str("session_id") catch { std.json.Bad { .. } => .None }
     let session = island.alerts.clean_token(session_raw ?? "", 80)
     let key = "$tool_name:$event_name:$session:$folder"
-    .Some(island.alerts.Event { tool: tool_name, kind, folder, session, key })
+    let log = cur.opt_str("transcript_path") catch { std.json.Bad { .. } => .None }
+    let path = log ?? ""
+    let transcript = if path.contains("\t") || path.contains("\n") { "" } else { path }
+    .Some(island.alerts.Event { tool: tool_name, kind, folder, session, key, transcript, at_ms: 0, host: 0, shells: "" })
 }
 
 pub fn encode_event(ev: island.alerts.Event) -> str {
     let kind = island.alerts.kind_name(ev.kind)
-    "${ev.tool}\t$kind\t${ev.folder}\t${ev.session}\t${ev.key}"
+    "${ev.tool}\t$kind\t${ev.folder}\t${ev.session}\t${ev.key}\t${ev.transcript}\t${ev.host}\t${ev.shells}"
 }
 
 pub fn decode_event(text: str) -> Option<island.alerts.Event> {
@@ -81,7 +94,76 @@ pub fn decode_event(text: str) -> Option<island.alerts.Event> {
     let session = island.alerts.clean_token(parts[3], 80)
     let key = island.alerts.clean_token(parts[4], 160)
     if key.is_empty() { return .None }
-    .Some(island.alerts.Event { tool, kind, folder, session, key })
+    let transcript = if parts.len() > 5 { parts[5].clone() } else { "" }
+    let host = if parts.len() > 6 { island.alerts.pid_from(parts[6]) } else { 0 }
+    let shells = if parts.len() > 7 { parts[7].clone() } else { "" }
+    .Some(island.alerts.Event { tool, kind, folder, session, key, transcript, at_ms: 0, host, shells })
+}
+
+/// True once the session log has moved on since the request arrived.
+/// The log stays still while a prompt waits, so new lines mean it was answered.
+pub fn answered(ev: island.alerts.Event) -> bool needs { std.sys.Fs } {
+    if ev.transcript.is_empty() { return false }
+    let st = std.sys.Fs.stat(ev.transcript) catch { std.sys.IoError { .. } => return false }
+    let .Some(settled) = island.usage.stamp_from_ms(ev.at_ms + island.alerts.ANSWER_GRACE_MS) else { return false }
+    st.modified > settled
+}
+
+/// True once Claude starts a command shell it did not have when it asked.
+/// The log only moves when a command ends, so this catches long ones at the start.
+/// shortcut: another command starting in the same session also counts, match the command text if that misfires.
+pub fn started(ev: island.alerts.Event) -> bool needs { std.sys.Process } {
+    if ev.host == 0 || !(ev.kind is .Approval) { return false }
+    island.alerts.has_new_shell(ev.shells, island.alerts.shells_of(ev.host))
+}
+
+pub fn has_new_shell(before: str, after: str) -> bool {
+    let known = before.split(",")
+    for pid in after.split(",") {
+        if !pid.is_empty() && !known.contains(pid) { return true }
+    }
+    false
+}
+
+/// Claude runs each command in a shell that loads its saved "shell-snapshots" file.
+fn shells_of(host: u64) -> str needs { std.sys.Process } {
+    // -a counts this hook's own shells too. Left out, they would look new to the app.
+    island.alerts.run_text("/usr/bin/pgrep", ["-a", "-P", "$host", "-f", "shell-snapshots"]).trim().replace("\n", ",")
+}
+
+/// Nearest ancestor of this hook that is not the shell it was launched through.
+fn asking_process() -> u64 needs { std.sys.Process } {
+    let pid = std.sys.Process.pid().to_u64()
+    for _ in 0..5 {
+        let line = island.alerts.run_text("/bin/ps", ["-o", "ppid=", "-p", "$pid"])
+        pid = island.alerts.pid_from(line)
+        if pid <= 1 { return 0 }
+        let name = island.alerts.run_text("/bin/ps", ["-o", "comm=", "-p", "$pid"]).trim()
+        if !name.ends_with("sh") { return pid }
+    }
+    0
+}
+
+fn pid_from(text: str) -> u64 {
+    std.text.parse_u64(text.trim()) catch {
+        std.Malformed { .. } => 0
+        std.Overflow { .. } => 0
+    }
+}
+
+fn run_text(bin: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(bin)
+    std.sys.timeout(mut cmd, 300000000)
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return "" }
+    if out.timed_out { "" } else { out.stdout }
+}
+
+/// One short word for the closed pill, where a full name does not fit.
+pub fn wing_tool(tool: str) -> str { tool.split(" ")[0].clone() }
+
+pub fn wing_ask(kind: island.alerts.Kind) -> str {
+    if kind is .Input { "reply" } else { "approve" }
 }
 
 pub fn pill_label(ev: island.alerts.Event) -> str {
@@ -103,7 +185,8 @@ fn kind_for(tool: str, event_name: str, cur: std.json.Cursor) -> Option<island.a
         let note = cur.opt_str("notification_type") catch { std.json.Bad { .. } => .None }
         let .Some(kind) = note else { return .None }
         if kind == "permission_prompt" { return .Some(.Approval) }
-        if kind == "idle_prompt" || kind == "elicitation_dialog" || kind == "elicitation_url_dialog" || kind == "agent_needs_input" {
+        // idle_prompt only repeats a finished turn a minute later, so it is not a request.
+        if kind == "elicitation_dialog" || kind == "elicitation_url_dialog" || kind == "agent_needs_input" {
             return .Some(.Input)
         }
     }
@@ -178,6 +261,10 @@ pub fn island_is_running(lock_path: str) -> bool needs { std.sys.Fs } {
 pub fn deliver(home: str, lock_path: str, tool: str, payload: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if !island.alerts.island_is_running(lock_path) { return false }
     let .Some(ev) = island.alerts.parse_hook(tool, payload) else { return false }
+    if ev.tool == "Claude Code" && ev.kind is .Approval {
+        ev.host = island.alerts.asking_process()
+        if ev.host > 0 { ev.shells = island.alerts.shells_of(ev.host) }
+    }
     let dir = island.alerts.alert_dir(home)
     let made = try {
         std.sys.Fs.make_dir_all(dir)?
@@ -480,7 +567,7 @@ fn hooks_object(hooks: Option<std.json.Cursor>, command: str, claude: bool) -> s
     island.alerts.append_event(mut out, hooks, "PermissionRequest", command, "")
     island.alerts.append_event(mut out, hooks, "SessionEnd", command, "")
     if claude {
-        island.alerts.append_event(mut out, hooks, "Notification", command, "permission_prompt|idle_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input")
+        island.alerts.append_event(mut out, hooks, "Notification", command, "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input")
     }
     out.push("\n  }")
     out
