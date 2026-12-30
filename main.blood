@@ -72,7 +72,7 @@ pub struct State {
     drip_melting: bool
     music_art: ui.ImageId
     music_art_mini: ui.ImageId
-    music_art_path: str
+    music_art_key: str
     drip_art: ui.ImageId
     drip_key: str
     alert_tool: str
@@ -469,7 +469,9 @@ fn animating(s: State) -> bool {
 
 fn now_ms() -> u64 { std.perf.now_ns() / 1000000 }
 
-const INSTANCE_LOCK_PATH: str = "/tmp/island-instance"
+fn instance_lock_path(home: str) -> str {
+    std.path.join(island.alerts.support_dir(home), "instance.lock")
+}
 const MUSIC_WATCHDOG_MS: u64 = 12000
 const USAGE_WATCHDOG_MS: u64 = 45000
 const IDLE_TICK_MS: i64 = 1000
@@ -487,8 +489,8 @@ fn watchdog_due(now_ms: u64, started_ms: u64, limit_ms: u64) -> bool {
     started_ms > 0 && now_ms >= started_ms && now_ms - started_ms > limit_ms
 }
 
-fn work_dir_for(pid: u32) -> str {
-    let work: str = "/tmp/island-"
+fn work_dir_for(home: str, pid: u32) -> str {
+    let work = std.path.join(island.alerts.support_dir(home), "run-")
     std.text.push_u64(mut work, pid.to_u64())
     work
 }
@@ -646,7 +648,7 @@ fn run_alert(args: Vec<str>) -> u8 needs { std.sys.Host } {
     let payload = std.sys.Stdio.read_all_bytes(island.alerts.MAX_HOOK_BYTES) catch { std.sys.IoError { .. } => return 0 }
     let text = payload.to_str() catch { std.Malformed { .. } => return 0 }
     let home = std.sys.Env.var_non_empty("HOME") ?? "/tmp"
-    let _ = island.alerts.deliver(home, INSTANCE_LOCK_PATH, tool, text)
+    let _ = island.alerts.deliver(home, instance_lock_path(home), tool, text)
     // Codex Stop treats plain text as invalid. Empty JSON decides nothing.
     let wrote = try {
         std.sys.Stdio.write_out("{}\n")?
@@ -660,8 +662,7 @@ fn run_alert(args: Vec<str>) -> u8 needs { std.sys.Host } {
 
 fn run_alerts_setup(args: Vec<str>) -> u8 needs { std.sys.Host } {
     let home = std.sys.Env.var_non_empty("HOME") ?? "/tmp"
-    let cwd = island_cwd()
-    let bin = std.path.join(cwd, "island")
+    let bin = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return 1 }
     let yes = args.len() > 1 && args[1] == "--yes"
     if args[0] == "--alerts-plan" || !yes {
         std.sys.Stdio.write_out(island.alerts.plan_text(bin, home)) catch { std.sys.IoError { .. } => return 1 }
@@ -684,18 +685,6 @@ fn run_alerts_setup(args: Vec<str>) -> u8 needs { std.sys.Host } {
     }
     std.sys.Stdio.eprintln("Island could not install its alert hooks")
     1
-}
-
-fn island_cwd() -> str needs { std.sys.Process } {
-    let cmd = std.sys.command("/bin/pwd")
-    let text = try {
-        let out = std.sys.Process.run(cmd)?
-        out.stdout.trim()
-    } catch {
-        std.sys.IoError { .. } => "."
-        std.sys.Nonzero { .. } => "."
-    }
-    if text.is_empty() { "." } else { text }
 }
 
 fn fresh_state(demo_open: bool, work_dir: str, state_path: str, timer: island.timer.Timer) -> State {
@@ -749,7 +738,7 @@ fn fresh_state_demo(demo_open: bool, demo_sample: bool, demo_alert: str, work_di
         drip_melting: false
         music_art: ui.ImageId.none()
         music_art_mini: ui.ImageId.none()
-        music_art_path: ""
+        music_art_key: ""
         drip_art: ui.ImageId.none()
         drip_key: ""
         alert_tool: ""
@@ -873,7 +862,8 @@ fn read_job_text(path: str) -> Option<str> needs { std.sys.Fs } {
 
 fn sync_artwork(mut s: State, mut w: ui.Window) needs { std.sys.Fs, ui.WindowHost } {
     let path = s.music.artwork_path.clone()
-    if path == s.music_art_path { return }
+    let key = if path.is_empty() { "" } else { "${path}\t${s.music.title}\t${s.music.artist}" }
+    if key == s.music_art_key { return }
     if !s.music_art.is_none() {
         w.release_image(s.music_art)
         s.music_art = ui.ImageId.none()
@@ -882,7 +872,7 @@ fn sync_artwork(mut s: State, mut w: ui.Window) needs { std.sys.Fs, ui.WindowHos
         w.release_image(s.music_art_mini)
         s.music_art_mini = ui.ImageId.none()
     }
-    s.music_art_path = path.clone()
+    s.music_art_key = key
     if path.is_empty() { return }
     let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return }
     let decoded = image.decode(bytes.view_of(), image.Caps.default()) catch {
@@ -931,7 +921,7 @@ fn sync_demo_art(mut s: State, mut w: ui.Window) needs { ui.WindowHost } {
     let px = island.demo.artwork_rgba(side)
     s.music_art = w.upload_image(px.view_of(), side, side)
     s.music_art_mini = w.upload_image(px.view_of(), side, side)
-    s.music_art_path = "demo"
+    s.music_art_key = "demo"
 }
 
 fn poll_files(mut s: State) needs { std.sys.Fs } {
@@ -1054,8 +1044,12 @@ fn spawn_child(s: State, mode: str, arg: str, out_name: str) -> Option<std.sys.I
 }
 
 fn run_child(args: Vec<str>) -> u8 needs { std.sys.Host } {
-    if args.len() < 2 { return 2 }
+    if args.is_empty() { return 2 }
     let mode = args[0]
+    if mode == "--alerts-setup" || mode == "--alerts-plan" || mode == "--alerts-remove" {
+        return run_alerts_setup(args)
+    }
+    if args.len() < 2 { return 2 }
     if mode == "--scan-usage" {
         let out = args[1]
         let roots = island.scan.roots_from_env()
@@ -1075,9 +1069,6 @@ fn run_child(args: Vec<str>) -> u8 needs { std.sys.Host } {
     }
     if mode == "--alert" {
         return run_alert(args)
-    }
-    if mode == "--alerts-setup" || mode == "--alerts-plan" || mode == "--alerts-remove" {
-        return run_alerts_setup(args)
     }
     if mode == "--music" {
         if args.len() < 3 { return 2 }
@@ -1162,12 +1153,14 @@ pub fn main() -> u8 {
         demo_alert = parsed.3.clone()
     }
     provide { ui.WindowHost, std.sys.Host } {
-        let .Some(held) = acquire_instance_lock(INSTANCE_LOCK_PATH) else {
+        let .Some(home) = std.sys.Env.var_non_empty("HOME") else { return 1 }
+        std.sys.Fs.make_dir_all(island.alerts.support_dir(home)) catch { std.sys.IoError { .. } => return 1 }
+        let .Some(held) = acquire_instance_lock(instance_lock_path(home)) else {
             std.sys.Stdio.eprintln("Island is already running")
             return 0
         }
         let pid = std.sys.Process.pid()
-        let work = work_dir_for(pid)
+        let work = work_dir_for(home, pid)
         let made = try {
             std.sys.Fs.make_dir_all(work)?
             true
@@ -1179,7 +1172,6 @@ pub fn main() -> u8 {
             release_instance_lock(move held)
             return 1
         }
-        let home = std.sys.Env.var_non_empty("HOME") ?? "/tmp"
         let state_path = timer_state_path(home)
         let timer = load_timer(state_path, focus_secs)
         let signals = open_quit_signals()

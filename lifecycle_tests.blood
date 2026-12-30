@@ -49,8 +49,8 @@ test "ui flags stay on the window path and child modes stay off it" {
 
 test "timer state path lives in Application Support" {
     assert timer_state_path("/Users/example") == "/Users/example/Library/Application Support/Island/timer.state"
-    assert work_dir_for(42u32) == "/tmp/island-42"
-    assert INSTANCE_LOCK_PATH == "/tmp/island-instance"
+    assert work_dir_for("/Users/example", 42u32) == "/Users/example/Library/Application Support/Island/run-42"
+    assert instance_lock_path("/Users/example") == "/Users/example/Library/Application Support/Island/instance.lock"
 }
 
 test "timer persists across restart and focus-seconds overrides the saved duration" {

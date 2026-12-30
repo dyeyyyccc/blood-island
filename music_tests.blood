@@ -307,3 +307,9 @@ test "image magic rejects empty or invented covers" {
     assert island.scan.looks_like_image([255, 216, 255, 224])
     assert island.scan.looks_like_image([137, 80, 78, 71, 13, 10, 26, 10])
 }
+
+test "transport success acknowledgement permits the next track scan" {
+    let reply = island.music.reply_from_osascript("ok\n", "", false, "error:Music command failed")
+    assert reply == "ok"
+    assert island.music.parse_scan(reply).status is .Error
+}

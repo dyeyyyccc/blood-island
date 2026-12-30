@@ -2,7 +2,13 @@
 
 A Dynamic Island-style overlay for a MacBook, written in [Blood](https://blood-lang.org). A solid black pill sits at the top centre of the screen, lines up with the notch when the display has one, and expands on hover.
 
-## What you need
+## Install the Mac app
+
+Download the disk image from the [latest GitHub release](https://github.com/dyeyyyccc/blood-island/releases/latest). Open it, drag **Blood Island.app** to **Applications**, eject the image, and open the installed app. The app runs on Apple silicon with macOS 15 or later. Each macOS user plays music in their own Music app and uses their own AI tools. The disk image includes a getting-started guide for alerts and login launch.
+
+## Build from source
+
+### What you need
 
 - A Mac with Apple silicon and macOS 15 or later
 - Xcode Command Line Tools (`xcode-select --install`)
@@ -36,6 +42,14 @@ blood build
 ```
 
 The pill appears at the top of the screen, joined to the notch when the display has one. Hover it to expand. The open island shows one page at a time: **Music**, **Timer**, or **Usage**. Move the pointer away to collapse it.
+
+To package a release build from the checkout:
+
+```sh
+macos/package.sh "$PWD/Blood-Island-arm64.dmg"
+```
+
+The packager ad-hoc signs local builds. Set `SIGNING_IDENTITY` to a Developer ID Application identity for distribution signing. Notarization is a separate release step.
 
 ## Screenshots
 

@@ -89,7 +89,8 @@ pub fn reply_from_osascript(stdout: str, stderr: str, timed_out: bool, fallback:
     if line == "denied" || island.music.looks_denied(err) || (line.starts_with("error:") && island.music.looks_denied(line)) {
         return "denied"
     }
-    if line == "not_installed" || line == "not_running" || line == "stopped" || line == "denied" { return line }
+    // Transport commands acknowledge success before the caller scans the new track.
+    if line == "ok" || line == "not_installed" || line == "not_running" || line == "stopped" { return line }
     if line.starts_with("error:") {
         if island.music.looks_not_running(line) { return "not_running" }
         if island.music.looks_denied(line) { return "denied" }
@@ -394,6 +395,13 @@ pub fn command_script(action: str) -> str {
         "previous" => "previous track"
         _ => "playpause"
     }
-    let out: str = "if application \"Music\" is not running then\n  return \"not_running\"\nend if\ntry\n  tell application \"Music\" to $body\n  return \"ok\"\non error errMsg number errNum\n  if errNum is -1743 then return \"denied\"\n  if errNum is -600 or errNum is -609 then return \"not_running\"\n  if errMsg contains \"isn't running\" or errMsg contains \"is not running\" then return \"not_running\"\n  return \"error:\" & errMsg\nend try"
+    // Music can acknowledge Next before current track changes.
+    let transport = if action == "next" || action == "previous" {
+        let script: str = "set oldTrack to missing value\n    try\n      set oldTrack to persistent ID of current track\n    end try\n    "
+        script.push(body)
+        script.push("\n    if oldTrack is not missing value then\n      repeat 20 times\n        try\n          if persistent ID of current track is not oldTrack then exit repeat\n          if player state is stopped then exit repeat\n        end try\n        delay 0.1\n      end repeat\n    end if")
+        script
+    } else { body.clone() }
+    let out: str = "if application \"Music\" is not running then\n  return \"not_running\"\nend if\ntry\n  tell application \"Music\"\n    $transport\n  end tell\n  return \"ok\"\non error errMsg number errNum\n  if errNum is -1743 then return \"denied\"\n  if errNum is -600 or errNum is -609 then return \"not_running\"\n  if errMsg contains \"isn't running\" or errMsg contains \"is not running\" then return \"not_running\"\n  return \"error:\" & errMsg\nend try"
     out
 }

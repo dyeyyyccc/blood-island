@@ -1,0 +1,20 @@
+Blood Island for Mac
+Apple silicon · macOS 15 or later
+
+Install
+Drag Blood Island into Applications, eject the disk image, and open Blood Island from Applications. Hover at the top center of the display to open it. Right-click the pill to quit.
+
+Your accounts
+Play a song in the Mac Music app using your own Apple Account. Allow Blood Island to control Music if macOS asks. The Music tab shows the song and playback controls.
+
+Use your usual AI tools. The Usage tab reads supported activity from the current macOS user's local files. On shared Macs, each person can use their own macOS login.
+
+Optional alerts
+To receive Claude Code and Codex alerts, run the following in Terminal after installing in Applications.
+
+"/Applications/Blood Island.app/Contents/MacOS/island" --alerts-setup --yes
+
+In Codex, use /hooks to review and trust the Island hooks. To remove the hooks, use --alerts-remove --yes with the same executable.
+
+Open at login
+In System Settings > General > Login Items & Extensions, add Blood Island to Open at Login for your account.
