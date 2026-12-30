@@ -122,6 +122,6 @@ test "counted sum is today's ready tokens only when every shown tool is ready" {
         return
     }
     assert sum == 30
-    assert island.usageview.counted_label(sum) == "30 today's counted tokens"
-    assert island.usageview.counted_label(22344) != "22,344 tokens"
+    assert island.usageview.counted_label(sum) == "30 tokens"
+    assert island.usageview.counted_label(22344) == "22,344 tokens"
 }

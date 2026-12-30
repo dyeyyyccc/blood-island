@@ -272,7 +272,7 @@ pub fn status_subtitle(m: island.music.NowPlaying) -> str {
             if m.artist.is_empty() { "Paused" } else { "Paused · ${m.artist}" }
         }
         .NotInstalled => "Install Music to show the current track"
-        .NotRunning => "Island never opens Music"
+        .NotRunning => "Open Music and play a song to see it here."
         .Stopped => "Play a track in Music to see it here"
         .Denied => "Allow Island in System Settings → Privacy & Security → Automation"
         .Error => if m.detail.is_empty() { "Music did not respond" } else { m.detail.clone() }

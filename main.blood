@@ -61,11 +61,12 @@ pub struct State {
     alert_until_ms: u64
     alert_line: str
     approval: Option<island.alerts.Event>
-    seen_alerts: Set<str>
+    waiting: Vec<island.alerts.Event>
     hover_held: bool
     last_hover_ms: u64
     tab: island.tabs.Tab
     tab_from: island.tabs.Tab
+    selection: island.anim.Spring
     tab_t: f32
     settings_open: bool
     drip_progress: f32
@@ -256,9 +257,9 @@ fn draw_expanded(s: State, mut v: ui.View<Msg>, opacity: f32, collapsed_a: f32, 
     // until the growing pill can show it without cutting the last line.
     let show_artist = pill_h >= 200.0
     let show_progress = settled
-    let from_ix = island.tabs.index(s.tab_from).to_f32()
+
     let to_ix = island.tabs.index(s.tab).to_f32()
-    let highlight = if s.reduce_motion { to_ix } else { island.anim.tab_mix(from_ix, to_ix, s.tab_t) }
+    let highlight = if s.reduce_motion { to_ix } else { s.selection.value }
     // Tabs, Demo, and the gear share the strip with the closed wings.
     // Hold them until those wings have left.
     // A faded row still takes height and pushes the page into the pill edge.
@@ -290,7 +291,7 @@ fn draw_expanded(s: State, mut v: ui.View<Msg>, opacity: f32, collapsed_a: f32, 
             }))
         }
         let dir = island.tabs.slide_dir(s.tab_from, s.tab)
-        let page_t = if s.reduce_motion { 1.0 } else { island.anim.snappy(s.tab_t * island.anim.TAB_SLIDE_SECS, island.anim.TAB_SLIDE_SECS) }
+        let page_t = if s.reduce_motion { 1.0 } else { island.anim.tab_mix(0.0, 1.0, s.tab_t) }
         v.stack("tab-pages", ui.Box {
             w: .Fill
             h: .Fill
@@ -364,6 +365,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } 
         .Hover => {
             s.hover_held = true
             s.last_hover_ms = now_ms()
+            if !s.want_open { s.last_step_ns = 0 }
             if !s.demo_open { s.want_open = true }
         }
         .Leave => {
@@ -382,6 +384,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } 
             s.alerts_muted = !s.alerts_muted
             let _ = island.alerts.set_muted(s.home, s.alerts_muted)
             if s.alerts_muted {
+                s.waiting = []
                 s.alert_until_ms = 0
                 s.alert_line = ""
                 s.approval = .None
@@ -410,6 +413,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } 
 
 fn switch_tab(mut s: State, tab: island.tabs.Tab) {
     if s.tab == tab { return }
+    if s.tab_t >= 1.0 { s.last_step_ns = 0 }
     if s.reduce_motion {
         s.tab_from = s.tab
         s.tab = tab
@@ -461,7 +465,7 @@ fn pill_h(s: State) -> f32 {
 
 fn animating(s: State) -> bool {
     if s.reduce_motion { return s.fade < 1.0 }
-    if !s.spring.settled() || s.tab_t < 1.0 { return true }
+    if !s.selection.settled() || !s.spring.settled() || s.tab_t < 1.0 { return true }
     if s.drip_progress > 0.0 && s.drip_progress < 1.0 { return true }
     if s.drip_melting { return true }
     !s.reduce_motion && s.music.status is .Playing && !s.want_open
@@ -593,12 +597,41 @@ fn abort_job(move job: Option<std.sys.IoChild>) needs { std.sys.Process } {
     }
 }
 
+fn show_alert(mut s: State, ev: island.alerts.Event, now: u64) {
+    s.alert_line = island.alerts.detail_line(ev)
+    s.alert_tool = ev.tool.clone()
+    s.alert_folder = ev.folder.clone()
+    s.alert_input = ev.kind is .Input
+    s.alert_until_ms = now + island.alerts.ALERT_HOLD_MS
+    s.want_open = s.demo_open || s.hover_held || ev.kind is .Done
+    if ev.kind is .Approval | .Input { s.approval = .Some(ev.clone()) }
+}
+
+fn receive_alert(mut s: State, ev: island.alerts.Event, now: u64) {
+    // Only a newer event from the same session supersedes an outstanding request.
+    let other: Vec<island.alerts.Event> = []
+    for request in s.waiting {
+        if request.tool != ev.tool || request.session != ev.session { other.push(request.clone()) }
+    }
+    s.waiting = other
+    if s.approval is .Some(active) {
+        let same = active.tool == ev.tool && active.session == ev.session
+        if !same && ev.kind is .Ended { return }
+        if !same { s.waiting.push(active.clone()) }
+        s.approval = .None
+        s.alert_line = ""
+        s.alert_until_ms = 0
+        s.want_open = s.demo_open || s.hover_held
+    }
+    if ev.kind is .Ended { return }
+    show_alert(mut s, ev, now)
+}
+
 fn poll_alerts(mut s: State) needs { std.sys.Fs } {
     let now = now_ms()
-    let hovering = s.last_hover_ms > 0 && now >= s.last_hover_ms && now - s.last_hover_ms < 400
     if s.alert_until_ms > 0 && now >= s.alert_until_ms {
         s.alert_until_ms = 0
-        if !hovering && !s.demo_open { s.want_open = false }
+        if !s.hover_held && !s.demo_open { s.want_open = false }
         if s.approval is .None {
             s.alert_line = ""
             s.alert_tool = ""
@@ -606,39 +639,13 @@ fn poll_alerts(mut s: State) needs { std.sys.Fs } {
             s.alert_input = false
         }
     }
+    // Each queued file is consumed once. Later turns can have identical payloads.
     let events = island.alerts.take_events(s.home)
     if s.alerts_muted { return }
-    for ev in events {
-        if s.seen_alerts.contains(ev.key) { continue }
-        s.seen_alerts.insert(ev.key.clone())
-        if ev.kind is .Ended || ev.kind is .Done {
-            match s.approval {
-                .Some(pending) => {
-                    if pending.session == ev.session && pending.tool == ev.tool {
-                        s.approval = .None
-                    }
-                }
-                .None => {}
-            }
-        }
-        if ev.kind is .Ended { continue }
-        s.alert_line = island.alerts.detail_line(ev)
-        s.alert_tool = ev.tool.clone()
-        s.alert_folder = ev.folder.clone()
-        s.alert_input = ev.kind is .Input
-        if ev.kind is .Approval || ev.kind is .Input {
-            s.approval = .Some(island.alerts.Event {
-                tool: ev.tool.clone()
-                kind: ev.kind
-                folder: ev.folder.clone()
-                session: ev.session.clone()
-                key: ev.key.clone()
-            })
-        }
-        if !s.demo_open { s.want_open = false }
-        if !hovering {
-            s.alert_until_ms = now + island.alerts.ALERT_HOLD_MS
-        }
+    for ev in events { receive_alert(mut s, ev, now) }
+    if s.alert_line.is_empty() && !s.waiting.is_empty() {
+        let pending = s.waiting.pop() catch { NotFound {} => return }
+        show_alert(mut s, pending, now)
     }
 }
 
@@ -727,11 +734,12 @@ fn fresh_state_demo(demo_open: bool, demo_sample: bool, demo_alert: str, work_di
         alert_until_ms: 0
         alert_line: ""
         approval: .None
-        seen_alerts: Set.new()
+        waiting: []
         hover_held: demo_open || demo_sample
         last_hover_ms: 0
         tab: if timer.shows_in_pill() { .Timer } else { .Music }
         tab_from: .Music
+        selection: island.anim.spring(if timer.shows_in_pill() { 1.0 } else { 0.0 })
         tab_t: 1.0
         settings_open: false
         drip_progress: 0.0
@@ -765,11 +773,15 @@ fn step_motion(mut s: State) needs { std.sys.Clock, std.sys.Fs } {
         if s.fade < 1.0 {
             s.fade = island.anim.fade_step(s.fade, capped)
         }
+        s.selection.snap(island.tabs.index(s.tab).to_f32())
         s.spring.snap(if dest_open { 1.0 } else { 0.0 })
         s.tab_t = 1.0
     } else {
+        s.selection.set_target(island.tabs.index(s.tab).to_f32())
+        s.selection.step(capped, island.anim.TAB_SLIDE_SECS, 0.0)
         s.spring.set_target(if s.want_open { 1.0 } else { 0.0 })
-        s.spring.step(capped, island.anim.MORPH_DURATION, island.anim.MORPH_BOUNCE)
+        let duration = if s.want_open { island.anim.MORPH_DURATION } else { 0.24 }
+        s.spring.step(capped, duration, island.anim.MORPH_BOUNCE)
         if s.tab_t < 1.0 {
             s.tab_t = s.tab_t + capped / island.anim.TAB_SLIDE_SECS
             if s.tab_t > 1.0 { s.tab_t = 1.0 }

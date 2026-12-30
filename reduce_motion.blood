@@ -41,7 +41,7 @@ pub fn plan(reduce: bool) -> island.motionpref.Plan {
         snap: island.motionpref.snaps_size(reduce)
         fade: island.motionpref.uses_short_fade(reduce)
         tab: island.motionpref.tab_progress(reduce, 0.0)
-        slide: island.motionpref.slide_offset(reduce, 28.0)
+        slide: island.motionpref.slide_offset(reduce, island.anim.CONTENT_SLIDE)
         fade_mid: island.motionpref.fade_or_instant(reduce, 0.5)
     }
 }

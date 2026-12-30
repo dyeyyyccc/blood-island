@@ -71,7 +71,7 @@ pub fn draw_placed_fit(music: island.music.NowPlaying, mut v: ui.View<island.Msg
             }
         }
         if show_transport {
-            island.musicview.draw_controls(music, mut v, opacity, true)
+            island.musicview.draw_controls(music, mut v, opacity)
         }
     }
 }
@@ -104,7 +104,15 @@ pub fn draw_compact(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, 
 
 priv fn draw_empty(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, opacity: f32) {
     v.col("music-empty", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
-        island.musicview.draw_art(mut v, "art", 72.0, 16.0, ui.ImageId.none(), opacity * 0.9)
+        v.stack("music-empty-icon", ui.Box {
+            w: .Fixed { pt: 56.0 }
+            h: .Fixed { pt: 56.0 }
+            align: .Center
+            justify: .Center
+            style: v.style(ui.Style { bg: .Some(island.theme.music().with_alpha(0.12)), radius: 18.0, opacity })
+        }) { mut v =>
+            island.icons.draw_box(mut v, "music-note", "music", 56.0, 27.0, island.theme.music())
+        }
         v.text("music-title", island.music.status_title(music), v.style(ui.Style {
             color: .Some(island.theme.ink())
             font: ui.Font.sized(22.0, ui.FACE_BOLD)
@@ -115,7 +123,6 @@ priv fn draw_empty(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, o
             font: island.theme.body_font()
             opacity
         }))
-        island.musicview.draw_controls(music, mut v, opacity, false)
     }
 }
 
@@ -373,19 +380,20 @@ fn bar(mut v: ui.View<island.Msg>, key: str, h: f32, opacity: f32) {
     }) { mut _v => }
 }
 
-fn draw_controls(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, opacity: f32, enabled: bool) {
-    let shown = if enabled { opacity } else { opacity * 0.38 }
+fn draw_controls(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, opacity: f32) {
     v.row("music-controls", ui.Box { w: .Hug, gap: 12.0, align: .Center, justify: .Center }) { mut v =>
-        island.musicview.icon_btn(mut v, "prev", "Previous", "prev", .Prev, shown, enabled)
+        island.musicview.icon_btn(mut v, "prev", "Previous", "prev", .Prev, opacity)
         let play_label = if music.status is .Playing { "Pause" } else { "Play" }
         let play_symbol = if music.status is .Playing { "pause" } else { "play" }
-        island.musicview.icon_btn(mut v, "play", play_label, play_symbol, .PlayPause, shown, enabled)
-        island.musicview.icon_btn(mut v, "next", "Next", "next", .Next, shown, enabled)
+        island.musicview.icon_btn(mut v, "play", play_label, play_symbol, .PlayPause, opacity)
+        island.musicview.icon_btn(mut v, "next", "Next", "next", .Next, opacity)
     }
 }
 
-fn icon_btn(mut v: ui.View<island.Msg>, key: str, label: str, symbol: str, msg: island.Msg, opacity: f32, enabled: bool) {
-    let ink = if enabled { island.theme.ink() } else { island.theme.mute() }
+fn icon_btn(mut v: ui.View<island.Msg>, key: str, label: str, symbol: str, msg: island.Msg, opacity: f32) {
+    let primary = key == "play"
+    let ink = if primary { island.theme.island() } else { island.theme.ink() }
+    let fill = if primary { island.theme.ink() } else { island.theme.chip() }
     v.stack(key, ui.Box {
         w: .Fixed { pt: 36.0 }
         h: .Fixed { pt: 36.0 }
@@ -396,14 +404,13 @@ fn icon_btn(mut v: ui.View<island.Msg>, key: str, label: str, symbol: str, msg: 
             w: .Fixed { pt: 36.0 }
             h: .Fixed { pt: 36.0 }
             style: v.style(ui.Style {
-                bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, if enabled { 0.10 } else { 0.06 }))
+                bg: .Some(fill)
                 radius: 18.0
                 opacity
             })
         }) { mut _v => }
         island.icons.draw_box(mut v, "$key-icon", symbol, 36.0, 16.0, ink.with_alpha(opacity))
-        // Keep the accessible name even when the control is drawn disabled.
-        let hover = if enabled { ui.Color.srgb(255u8, 255u8, 255u8, 0.10) } else { ui.Color.clear() }
+        let hover = if primary { island.theme.music().with_alpha(0.20) } else { island.theme.ink().with_alpha(0.10) }
         v.button_box("$key-hit", label, .Fixed { pt: 36.0 }, .Fixed { pt: 36.0 }, v.style(ui.Style {
             color: .Some(ui.Color.clear())
             bg: .Some(ui.Color.clear())

@@ -61,7 +61,7 @@ pub fn parse_hook(tool: str, text: str) -> Option<island.alerts.Event> {
     let folder = island.alerts.folder_name(cwd ?? "")
     let session_raw = cur.opt_str("session_id") catch { std.json.Bad { .. } => .None }
     let session = island.alerts.clean_token(session_raw ?? "", 80)
-    let key = "$tool_name\t$event_name\t$session\t$folder"
+    let key = "$tool_name:$event_name:$session:$folder"
     .Some(island.alerts.Event { tool: tool_name, kind, folder, session, key })
 }
 
@@ -207,6 +207,7 @@ pub fn take_events(home: str) -> Vec<island.alerts.Event> needs { std.sys.Fs } {
     let dir = island.alerts.alert_dir(home)
     let out: Vec<island.alerts.Event> = []
     let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return out }
+    entries.sort_by_key { entry => entry.name.clone() }
     for entry in entries {
         if !(entry.kind is .File) { continue }
         if !entry.name.ends_with(".alert") { continue }
@@ -227,7 +228,7 @@ pub fn take_events(home: str) -> Vec<island.alerts.Event> needs { std.sys.Fs } {
         } catch {
             std.sys.IoError { .. } => false
         }
-        let _ = removed
+        if !removed { continue }
         match island.alerts.decode_event(text) {
             .Some(ev) => out.push(ev)
             .None => {}

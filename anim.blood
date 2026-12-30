@@ -6,8 +6,8 @@ pub const MORPH_DURATION: f32 = 0.30
 pub const MORPH_BOUNCE: f32 = 0.0
 /// Contents slide in this far apart, matching the Snappy mockup.
 pub const STAGGER_SECS: f32 = 0.058
-pub const CONTENT_SLIDE: f32 = 28.0
-pub const TAB_SLIDE_SECS: f32 = 0.24
+pub const CONTENT_SLIDE: f32 = 14.0
+pub const TAB_SLIDE_SECS: f32 = 0.19
 
 /// Reduce Motion uses a short opacity fade and no travel.
 pub const FADE_SECS: f32 = 0.18
@@ -99,7 +99,7 @@ pub fn expanded_opacity(expand: f32) -> f32 {
 pub fn tab_opacity(progress: f32, outgoing: bool) -> f32 {
     let t = island.layout.clamp01(progress)
     if outgoing {
-        1.0 - island.anim.smooth(island.layout.clamp01(t / 0.42))
+        1.0 - island.anim.smooth(island.layout.clamp01(t / 0.62))
     } else {
         island.anim.smooth(island.layout.clamp01((t - 0.38) / 0.62))
     }
@@ -156,7 +156,7 @@ pub fn tab_slide(progress: f32, dir: f32, distance: f32, outgoing: bool) -> f32 
 /// Reduce Motion passes `t = 1` so the highlight sits on the destination.
 pub fn tab_mix(from_ix: f32, to_ix: f32, t: f32) -> f32 {
     let u = island.layout.clamp01(t)
-    let eased = island.anim.snappy(u * island.anim.TAB_SLIDE_SECS, island.anim.TAB_SLIDE_SECS)
+    let eased = island.anim.smooth(u)
     from_ix + (to_ix - from_ix) * eased
 }
 

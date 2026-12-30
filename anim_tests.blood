@@ -237,3 +237,13 @@ test "tab mix eases from the old index to the new index" {
     assert island.anim.tab_slide(0.0, -1.0, 28.0, false) == -28.0
     assert island.anim.tab_slide(1.0, -1.0, 28.0, false) == 0.0
 }
+
+test "reversing a tab switch preserves the visible page position and opacity" {
+    let t = 0.25
+    let forward = island.anim.tab_mix(0.0, 1.0, t)
+    let reverse = island.anim.tab_mix(1.0, 0.0, 1.0 - t)
+    assert forward == reverse
+    let alpha = island.anim.tab_opacity(forward, false)
+    let reversed_alpha = island.anim.tab_opacity(1.0 - forward, true)
+    assert std.f32.abs(alpha - reversed_alpha) < 0.001
+}

@@ -296,3 +296,32 @@ test "usage child mode writes a report without opening a window" {
         assert report.claude.name == "Claude Code" || report.claude.name.len() > 0
     }
 }
+
+test "successive alerts in one session can repeat and clear" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-alerts")?
+        defer tmp.close_quiet()
+        let s = fresh_state(false, tmp.path(), tmp.path(), island.timer.fresh())
+        s.home = tmp.path()
+        let dir = island.alerts.alert_dir(s.home)
+        std.sys.Fs.make_dir_all(dir)?
+        for tool in ["codex", "claude"] {
+            for event in ["PermissionRequest", "Stop", "PermissionRequest", "SessionEnd", "Stop"] {
+                let payload = "{\"session_id\":\"one\",\"hook_event_name\":\"$event\"}"
+                let .Some(ev) = island.alerts.parse_hook(tool, payload) else { assert false; return }
+                std.sys.write_text(std.path.join(dir, "test.alert"), island.alerts.encode_event(ev))?
+                poll_alerts(mut s)
+                if event == "PermissionRequest" {
+                    assert s.approval is .Some(_)
+                } else if event == "SessionEnd" {
+                    assert s.approval is .None
+                    assert s.alert_line.is_empty()
+                } else {
+                    assert s.approval is .None
+                    assert s.alert_line.contains("finished")
+                    assert s.want_open
+                }
+            }
+        }
+    }
+}

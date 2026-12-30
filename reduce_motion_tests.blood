@@ -73,6 +73,6 @@ test "plan turns drip, burst, and slides off under Reduce Motion" {
     assert !full.snap
     assert !full.fade
     assert full.tab == 0.0
-    assert full.slide == 28.0
+    assert full.slide == island.anim.CONTENT_SLIDE
     assert full.fade_mid == 1.0
 }

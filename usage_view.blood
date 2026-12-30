@@ -20,7 +20,7 @@ pub fn draw_compact(mut v: ui.View<island.Msg>, opacity: f32) {
 /// `show_head` stays false until the header fits on one line. `rows` is how
 /// many tool rows the current pill height can hold without clipping.
 pub fn draw_fit(usage: Option<island.usage.Report>, note: str, mut v: ui.View<island.Msg>, opacity: f32, compact: bool, show_head: bool, rows: u64) {
-    v.col("usage-page", ui.Box { w: .Fill, h: .Fill, gap: 16.0, align: .Start, justify: if compact { .Start } else { .Center } }) { mut v =>
+    v.col("usage-page", ui.Box { w: .Fill, h: .Fill, gap: 11.0, align: .Start, justify: if compact { .Start } else { .Center } }) { mut v =>
         match usage {
             .Some(report) => if show_head { island.usageview.draw_report(report, mut v, opacity, rows) }
             .None => if show_head {
@@ -101,7 +101,7 @@ pub fn counted_sum(report: island.usage.Report) -> Option<u64> {
 
 pub fn counted_label(n: u64) -> str {
     let c = island.usage.commas(n)
-    "$c today's counted tokens"
+    "$c tokens"
 }
 
 priv fn draw_report(report: island.usage.Report, mut v: ui.View<island.Msg>, opacity: f32, rows: u64) {
@@ -177,7 +177,7 @@ priv fn ready_or_hidden(r: island.usage.Reading) -> bool {
 priv fn row(mut v: ui.View<island.Msg>, key: str, r: island.usage.Reading, peak: u64, opacity: f32) {
     if !island.usageview.shown(r) { return }
     let ready = r.status is .Ready
-    v.col(key, ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+    v.col(key, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
         v.row("$key-line", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
             v.col("$key-mark", ui.Box {
                 w: .Fixed { pt: 22.0 }
@@ -203,32 +203,32 @@ priv fn row(mut v: ui.View<island.Msg>, key: str, r: island.usage.Reading, peak:
                     opacity
                 }))
                 v.text("$key-val", island.usageview.value_label(r), v.style(ui.Style {
-                    color: .Some(if ready { island.theme.usage() } else { island.theme.mute() })
+                    color: .Some(if ready && r.counts.total > 0 { island.theme.usage() } else { island.theme.mute() })
                     font: ui.Font.sized(13.0, ui.FACE_TABULAR_MONO)
                     opacity
                 }))
             }
         }
-        if ready {
+        if ready && r.counts.total > 0 {
             island.usageview.meter(mut v, key, island.usageview.meter_frac(r, peak), opacity)
         }
     }
 }
 
 priv fn meter(mut v: ui.View<island.Msg>, key: str, frac: f32, opacity: f32) {
-    let meter_w = island.layout.EXPANDED_W - 72.0
-    v.stack("$key-meter", ui.Box { w: .Fill, h: .Fixed { pt: 5.0 }, align: .Center }) { mut v =>
+    let meter_w = island.layout.EXPANDED_W - 40.0
+    v.stack("$key-meter", ui.Box { w: .Fill, h: .Fixed { pt: 3.0 }, align: .Center }) { mut v =>
         v.col("$key-track", ui.Box {
             w: .Fill
-            h: .Fixed { pt: 5.0 }
-            style: v.style(ui.Style { bg: .Some(island.theme.track()), radius: 2.5, opacity })
+            h: .Fixed { pt: 3.0 }
+            style: v.style(ui.Style { bg: .Some(island.theme.track()), radius: 1.5, opacity })
         }) { mut _v => }
         if frac > 0.0 {
             let width = meter_w * island.layout.clamp01(frac)
             v.col("$key-fill", ui.Box {
-                w: .Fixed { pt: if width < 4.0 { 4.0 } else { width } }
-                h: .Fixed { pt: 5.0 }
-                style: v.style(ui.Style { bg: .Some(island.theme.usage()), radius: 2.5, opacity })
+                w: if frac >= 1.0 { .Fill } else { .Fixed { pt: if width < 4.0 { 4.0 } else { width } } }
+                h: .Fixed { pt: 3.0 }
+                style: v.style(ui.Style { bg: .Some(island.theme.usage()), radius: 1.5, opacity })
             }) { mut _v => }
         }
     }

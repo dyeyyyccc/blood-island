@@ -20,9 +20,8 @@ pub fn strip_w() -> f32 {
 /// Accent of the tab the highlight is nearest. The plate uses a dark tint of this colour.
 pub fn highlight_tint(highlight: f32) -> ui.Color {
     let live = island.chrome.highlight_index(highlight)
-    if live < 0.5 { island.theme.music() }
-    else if live < 1.5 { island.theme.timer() }
-    else { island.theme.usage() }
+    if live <= 1.0 { island.theme.music().mix_srgb(island.theme.timer(), live) }
+    else { island.theme.timer().mix_srgb(island.theme.usage(), live - 1.0) }
 }
 
 /// How strongly a tab is selected while the highlight slides. 1 on the tab, 0 a full step away.
@@ -41,7 +40,7 @@ pub fn draw_tabs(mut v: ui.View<island.Msg>, tab: island.tabs.Tab, highlight: f3
     v.stack("tabs", ui.Box {
         w: .Fixed { pt: strip }
         h: .Fixed { pt: island.theme.TAB }
-        style: v.style(ui.Style { clip_children: true, opacity: fade })
+        style: v.style(ui.Style { bg: .Some(island.theme.chip()), radius: 12.0, clip_children: true, opacity: fade })
     }) { mut v =>
         v.row("tab-rail", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
             v.decorative()
@@ -67,7 +66,7 @@ pub fn draw_tabs(mut v: ui.View<island.Msg>, tab: island.tabs.Tab, highlight: f3
 }
 
 fn tab_chip(mut v: ui.View<island.Msg>, key: str, label: str, symbol: str, msg: island.Msg, weight: f32, accent: ui.Color, opacity: f32) {
-    let ink = if weight > 0.55 { accent } else { island.theme.mute() }
+    let ink = island.theme.mute().mix_srgb(accent, weight)
     v.stack(key, ui.Box {
         w: .Fixed { pt: island.chrome.TAB_CHIP_W }
         h: .Fixed { pt: island.theme.TAB }
