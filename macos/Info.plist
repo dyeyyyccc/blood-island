@@ -8,8 +8,8 @@
     <key>CFBundleDisplayName</key><string>Blood Island</string>
     <key>CFBundleExecutable</key><string>island</string>
     <key>CFBundleIconFile</key><string>Island.icns</string>
-    <key>CFBundleShortVersionString</key><string>0.1.1</string>
-    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleShortVersionString</key><string>0.1.2</string>
+    <key>CFBundleVersion</key><string>3</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSUIElement</key><true/>
     <key>NSAppleEventsUsageDescription</key><string>Blood Island reads the current song and controls playback when you use its Music buttons.</string>

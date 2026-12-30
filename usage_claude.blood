@@ -24,21 +24,23 @@ priv fn claude_fold(mut best: Map<str, island.usage.ClaudeHit>, text: str, today
     for line in text.lines() {
         let trimmed = line.trim()
         if trimmed.is_empty() { continue }
-        let hit = island.usage.claude_line(trimmed)
-        let .Some(h) = hit else { continue }
-        if !island.usage.on_day(h.at, today, offset_s) { continue }
-        match best.lookup(h.id) {
-            .Some(prev) => {
-                if island.usage.claude_keeps(h, prev) {
-                    best.insert(h.id.clone(), h)
-                }
-            }
-            .None => best.insert(h.id.clone(), h)
-        }
+        let _ = island.usage.claude_fold_line(mut best, trimmed, today, offset_s)
     }
 }
 
-priv fn claude_sum(best: Map<str, island.usage.ClaudeHit>) -> island.usage.Counts {
+pub fn claude_fold_line(mut best: Map<str, island.usage.ClaudeHit>, line: str, today: std.time.Date, offset_s: i64) -> bool {
+    let .Some(h) = island.usage.claude_line(line) else { return false }
+    if !island.usage.on_day(h.at, today, offset_s) { return true }
+    match best.lookup(h.id) {
+        .Some(prev) => {
+            if island.usage.claude_keeps(h, prev) { best.insert(h.id.clone(), h) }
+        }
+        .None => best.insert(h.id.clone(), h)
+    }
+    true
+}
+
+pub fn claude_sum(best: Map<str, island.usage.ClaudeHit>) -> island.usage.Counts {
     let out = island.usage.zero()
     best.for_each { _id, h =>
         out.input += h.input
@@ -51,7 +53,7 @@ priv fn claude_sum(best: Map<str, island.usage.ClaudeHit>) -> island.usage.Count
     out
 }
 
-struct ClaudeHit {
+pub struct ClaudeHit {
     id: str
     at: std.time.Timestamp
     input: u64

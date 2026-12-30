@@ -172,3 +172,22 @@ test "codex huge unreadable log is unavailable" {
         assert reading.counts.total == 0
     }
 }
+
+test "older unreadable history does not hide today's Codex records" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-codex-history")?
+        defer tmp.close_quiet()
+        let sessions = tmp.join("codex/sessions")?
+        std.sys.Fs.make_dir_all(sessions)?
+        let old = std.path.join(sessions, "old.jsonl")
+        std.sys.Fs.write(old, [0xff])?
+        let timestamp = std.time.parse_rfc3339("2026-04-07T20:00:00Z")?
+        std.sys.Fs.set_times(old, .Omit, .At { value: timestamp })?
+        let text = std.sys.Fs.read_text("fixtures/codex-records.jsonl")?
+        std.sys.write_text(std.path.join(sessions, "active.jsonl"), text)?
+        let roots = scan_codex_roots(tmp.path(), tmp.join("codex")?)
+        let reading = island.scan.scan_codex(roots, scan_codex_day(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total > 0
+    }
+}

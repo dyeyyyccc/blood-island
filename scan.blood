@@ -28,7 +28,7 @@ pub fn roots_from_env() -> island.scan.Roots needs { std.sys.Env } {
     }
 }
 
-pub fn scan_usage(roots: island.scan.Roots, today: std.time.Date, offset_s: i64) -> island.usage.Report needs { std.sys.Env, std.sys.Fs } {
+pub fn scan_usage(roots: island.scan.Roots, today: std.time.Date, offset_s: i64) -> island.usage.Report needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     island.usage.Report {
         claude: island.scan.scan_claude(roots, today, offset_s)
         codex: island.scan.scan_codex(roots, today, offset_s)
@@ -84,6 +84,13 @@ pub enum LogRead {
     Body(str)
     Gone
     Unreadable
+}
+
+/// Append-only session logs last written before local midnight cannot contain new events.
+pub fn predates_day(path: str, today: std.time.Date, offset_s: i64) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    let local = std.time.at_offset(st.modified, offset_s)
+    std.time.days_from_civil(local.date) < std.time.days_from_civil(today)
 }
 
 pub fn read_log(path: str) -> island.scan.LogRead needs { std.sys.Fs } {

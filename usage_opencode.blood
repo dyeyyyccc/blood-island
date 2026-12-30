@@ -51,7 +51,7 @@ pub fn opencode_has_tokens(data: str, row_kind: str) -> bool {
     island.usage.json_has_number(tok, "input") || island.usage.json_has_number(tok, "output") || island.usage.json_has_number(tok, "reasoning") || island.usage.json_has_number(tok, "total")
 }
 
-priv fn opencode_is_assistant(cur: std.json.Cursor, row_kind: str) -> bool {
+pub fn opencode_is_assistant(cur: std.json.Cursor, row_kind: str) -> bool {
     let role = cur.opt_str("role") catch { std.json.Bad { .. } => .None }
     let kind = cur.opt_str("type") catch { std.json.Bad { .. } => .None }
     if role is .Some(r) && r == "user" { return false }

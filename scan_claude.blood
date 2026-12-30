@@ -12,23 +12,39 @@ pub fn scan_claude(roots: island.scan.Roots, today: std.time.Date, offset_s: i64
     let files: Vec<str> = []
     let blocked = false
     island.scan.collect_claude_jsonl(projects, 0, mut files, mut blocked)
-    let joined: str = ""
+    let best: Map<str, island.usage.ClaudeHit> = Map.new()
     let saw = false
     let nonempty = false
     for path in files {
-        match island.scan.read_claude_log(path) {
-            .Body(body) => {
-                if body.trim().is_empty() { continue }
-                nonempty = true
-                if island.usage.claude_has_usage(body) { saw = true }
-                joined.push(body)
-                if !body.ends_with("\n") { joined.push("\n") }
+        if island.scan.predates_day(path, today, offset_s) { continue }
+        let fd = std.sys.Fs.open(path, .ReadNonBlock) catch { std.sys.IoError { .. } => {
+            let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => true }
+            if exists { blocked = true }
+            continue
+        } }
+        let st = std.sys.Fs.stat_fd(fd) catch { std.sys.IoError { .. } => {
+            std.sys.Fs.close_quiet(move fd)
+            blocked = true
+            continue
+        } }
+        if !(st.kind is .File) {
+            std.sys.Fs.close_quiet(move fd)
+            blocked = true
+            continue
+        }
+        let reader = std.io.FdLineReader.new(move fd, path, std.io.Options.bounded(64 * 1024 * 1024))
+        defer reader.close_quiet()
+        loop {
+            let next = reader.next_line() catch {
+                std.sys.IoError { .. } | std.Malformed { .. } | std.io.TooLong { .. } => { blocked = true; break }
             }
-            .Gone => {}
-            .Unreadable => blocked = true
+            let .Some(line) = next else { break }
+            if line.trim().is_empty() { continue }
+            nonempty = true
+            if island.usage.claude_fold_line(mut best, line, today, offset_s) { saw = true }
         }
     }
-    let counts = island.usage.claude_jsonl(joined, today, offset_s)
+    let counts = island.usage.claude_sum(best)
     island.scan.finish_reading("Claude Code", counts, saw, blocked, nonempty, "local session logs")
 }
 
@@ -46,18 +62,4 @@ fn collect_claude_jsonl(dir: str, depth: u64, mut files: Vec<str>, mut blocked: 
             if entry.name.ends_with(".jsonl") { files.push(path.clone()) }
         }
     }
-}
-
-fn read_claude_log(path: str) -> island.scan.LogRead needs { std.sys.Fs } {
-    let st = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return .Gone }
-    if st.kind is .File && st.len > 64 * 1024 * 1024 { return .Unreadable }
-    let bytes = std.sys.Fs.read_regular_bounded(path, 64 * 1024 * 1024) catch { std.sys.IoError { .. } => {
-        let still = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return .Gone }
-        let _ = still
-        return .Unreadable
-    } }
-    if bytes.len() > 64 * 1024 * 1024 { return .Unreadable }
-    let raw = std.bytes.Bytes.into_vec(bytes)
-    let s = std.text.from_utf8(raw) catch { std.Malformed { .. } => return .Unreadable }
-    .Body(s)
 }

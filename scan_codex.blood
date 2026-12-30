@@ -19,32 +19,17 @@ pub fn scan_codex(roots: island.scan.Roots, today: std.time.Date, offset_s: i64)
 
 fn add_codex_tree(dir: str, today: std.time.Date, offset_s: i64, mut seen: Set<str>, mut counts: island.usage.Counts, mut saw: bool, mut blocked: bool, mut nonempty: bool) needs { std.sys.Fs } {
     if !island.scan.dir_exists(dir) { return }
-    let plain = island.scan.collect_files(dir, ".jsonl", 0)
+    let paths = island.scan.collect_files(dir, ".jsonl", 0)
     let packed = island.scan.collect_files(dir, ".jsonl.zst", 0)
     let seen_plain: Set<str> = Set.new()
-    for path in plain {
-        seen_plain.insert(path.clone())
-        match island.scan.read_log(path) {
-            .Body(body) => {
-                if body.trim().is_empty() { continue }
-                nonempty = true
-                if island.usage.codex_has_usage(body) && island.usage.codex_has_usage_on(body, today, offset_s, true) {
-                    saw = true
-                    counts.add(island.usage.codex_jsonl(body, today, offset_s, mut seen))
-                } else if island.usage.codex_has_token_material(body) {
-                    blocked = true
-                }
-            }
-            .Gone => {
-                if island.scan.file_exists(path) { blocked = true }
-            }
-            .Unreadable => blocked = true
-        }
-    }
-    for path in packed {
-        let plain_path = path[0..path.len() - 4]
-        if seen_plain.contains(plain_path) { continue }
-        match island.scan.read_zst_log(path) {
+    for path in paths { seen_plain.insert(path.clone()) }
+    for path in packed { paths.push(path.clone()) }
+    for path in paths {
+        let compressed = path.ends_with(".zst")
+        if compressed && seen_plain.contains(path[0..path.len() - 4]) { continue }
+        if island.scan.predates_day(path, today, offset_s) { continue }
+        let log = if compressed { island.scan.read_zst_log(path) } else { island.scan.read_codex_lines(path, mut nonempty) }
+        match log {
             .Body(text) => {
                 if text.trim().is_empty() { continue }
                 nonempty = true
@@ -61,4 +46,43 @@ fn add_codex_tree(dir: str, today: std.time.Date, offset_s: i64, mut seen: Set<s
             .Unreadable => blocked = true
         }
     }
+}
+
+/// Keep only the token-event lines needed for per-file record/snapshot precedence.
+fn read_codex_lines(path: str, mut nonempty: bool) -> island.scan.LogRead needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch { std.sys.IoError { .. } => return .Gone }
+    let st = std.sys.Fs.stat_fd(fd) catch { std.sys.IoError { .. } => {
+        std.sys.Fs.close_quiet(move fd)
+        return .Unreadable
+    } }
+    if !(st.kind is .File) {
+        std.sys.Fs.close_quiet(move fd)
+        return .Unreadable
+    }
+    let reader = std.io.FdLineReader.new(move fd, path, std.io.Options.bounded(64 * 1024 * 1024))
+    defer reader.close_quiet()
+    let records: str = ""
+    loop {
+        let next = reader.next_line() catch {
+            std.sys.IoError { .. } | std.Malformed { .. } | std.io.TooLong { .. } => return .Unreadable
+        }
+        let .Some(line) = next else { break }
+        if line.trim().is_empty() { continue }
+        nonempty = true
+        let cur = std.json.Cursor.new(std.bytes.of_str(line))
+        let kind = cur.opt_str("type") catch { std.json.Bad { .. } => .None }
+        if kind is .Some(k) && k == "token_usage_record" {
+            records.push(line)
+            records.push("\n")
+        } else if kind is .Some(k) && k == "event_msg" {
+            let payload = cur.opt_field("payload") catch { std.json.Bad { .. } => .None }
+            let .Some(p) = payload else { continue }
+            let event = p.opt_str("type") catch { std.json.Bad { .. } => .None }
+            if event is .Some(e) && e == "token_count" {
+                records.push(line)
+                records.push("\n")
+            }
+        }
+    }
+    .Body(records)
 }

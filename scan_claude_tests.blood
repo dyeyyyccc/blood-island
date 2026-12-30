@@ -200,3 +200,26 @@ test "claude unlistable project directory is unavailable" {
         assert reading.counts.total == 0
     }
 }
+
+test "Claude counts usage after 64 MiB of earlier lines" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-claude-stream")?
+        defer tmp.close_quiet()
+        let dir = tmp.join(".claude/projects/synth")?
+        std.sys.Fs.make_dir_all(dir)?
+        let fd = std.sys.Fs.open(std.path.join(dir, "large.jsonl"), .CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let line = Vec.filled<u8>(1024 * 1024, 32)
+        line.push(10)
+        let i: u64 = 0
+        while i < 64 {
+            std.sys.Fs.write_all(fd, line.view_of())?
+            i += 1
+        }
+        let sample = std.sys.Fs.read("fixtures/claude-session.jsonl")?
+        std.sys.Fs.write_all(fd, sample.view_of())?
+        let reading = island.scan.scan_claude(claude_roots(tmp.path()), claude_today(), 0)
+        assert reading.status is .Ready
+        assert reading.counts.total == 106
+    }
+}
