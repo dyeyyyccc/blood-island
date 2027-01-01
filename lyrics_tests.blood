@@ -1,0 +1,66 @@
+namespace island.lyrics
+
+test "lrc text becomes sorted lines, and a silent line becomes a note" {
+    let song = island.lyrics.parse("k", "[ar:Nobody]\n[00:20.5]third\n[00:10.25][00:30.125]twice\r\n[00:15.00]\nno time here\n[bad]text")
+    assert song.status is .Ready
+    assert song.starts == [10250u64, 15000u64, 20500u64, 30125u64]
+    assert song.rows.len() == 4
+    assert song.rows[0].text == "twice"
+    assert song.rows[1].text == "♪"
+    assert song.rows[3].text == "twice"
+    assert island.lyrics.parse("k", "only words").status is .Missing
+}
+
+test "the line follows the position" {
+    let song = island.lyrics.parse("k", "[00:10.00]one\n[00:20.00]two")
+    assert island.lyrics.line_at(song, 0) is .None
+    assert island.lyrics.line_at(song, 10000) == .Some(0)
+    assert island.lyrics.line_at(song, 19000) == .Some(0)
+    assert island.lyrics.line_at(song, 999000) == .Some(1)
+}
+
+test "long lines wrap at spaces, and text without spaces still fits" {
+    assert island.lyrics.wrap("aa bb cc", 5) == ["aa bb", "cc"]
+    assert island.lyrics.wrap("abcdefg h", 3) == ["abc", "def", "g h"]
+    assert island.lyrics.wrap("海の見える街", 4) == ["海の", "見え", "る街"]
+    assert island.lyrics.wrap("", 5).is_empty()
+}
+
+test "the nearest length wins, and a different version is refused" {
+    let body = "[{\"duration\":200,\"syncedLyrics\":\"[00:01.00]far\"},{\"duration\":181.0,\"syncedLyrics\":\"[00:01.00]near\"},{\"duration\":180,\"syncedLyrics\":null}]"
+    assert island.lyrics.closest(body, 180.0) == .Some("[00:01.00]near")
+    assert island.lyrics.closest(body, 100.0) == .Some("")
+    assert island.lyrics.closest("[]", 180.0) == .Some("")
+    assert island.lyrics.closest("{\"statusCode\":429}", 180.0) is .None
+    assert island.lyrics.closest("", 180.0) is .None
+    assert island.lyrics.synced("{\"syncedLyrics\":\"[00:01.00]hi\"}") == .Some("[00:01.00]hi")
+    assert island.lyrics.synced("{\"statusCode\":404}") is .None
+}
+
+test "a reply for another song is ignored" {
+    assert island.lyrics.read_reply("a\tb\t1", "ok\na\tb\t1\n[00:01.00]hi") is .Some(song) && song.status is .Ready
+    assert island.lyrics.read_reply("a\tb\t1", "missing\na\tb\t1\n") is .Some(song) && song.status is .Missing
+    assert island.lyrics.read_reply("a\tb\t1", "failed\na\tb\t1\n") is .Some(song) && song.status is .Failed
+    assert island.lyrics.read_reply("a\tb\t1", "ok\nc\td\t1\n[00:01.00]hi") is .None
+}
+
+test "only a loaded track is looked up, and the search drops the title suffix" {
+    assert island.lyrics.key_of(island.music.idle(.Stopped, "")) == ""
+    assert island.lyrics.key_of(island.demo.music()).ends_with("\t214")
+    assert island.lyrics.plain_title("Song (feat. Someone) [Live]") == "Song"
+    assert island.lyrics.plain_title("(Untitled)") == "(Untitled)"
+}
+
+test "the switch is off at first and is remembered" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-lyrics")?
+        defer tmp.close_quiet()
+        let home = tmp.path().clone()
+        assert !island.lyrics.enabled(home)
+        assert island.lyrics.set_enabled(home, true)
+        assert island.lyrics.enabled(home)
+        assert !island.alerts.muted(home)
+        assert island.lyrics.set_enabled(home, false)
+        assert !island.lyrics.enabled(home)
+    }
+}

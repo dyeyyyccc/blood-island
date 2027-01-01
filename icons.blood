@@ -31,6 +31,7 @@ priv fn paint(mut c: ui.canvas.Ctx, kind: str, canvas: f32, glyph: f32, ink: ui.
     else if kind == "power" { island.icons.power(mut c, s, ox, oy, ink) }
     else if kind == "shuffle" { island.icons.shuffle(mut c, s, ox, oy, ink) }
     else if kind == "heart" { island.icons.heart(mut c, s, ox, oy, ink) }
+    else if kind == "lyrics" { island.icons.lyrics(mut c, s, ox, oy, ink) }
     else if kind == "cup" { island.icons.cup(mut c, s, ox, oy, ink) }
     else if kind == "reset" { island.icons.reset(mut c, s, ox, oy, ink) }
 }
@@ -182,6 +183,19 @@ priv fn heart(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
     c.tri_solid(ui.canvas.Pt.new(ox + 2.8 * s, oy + 8.1 * s), ui.canvas.Pt.new(ox + 8.0 * s, oy + 5.4 * s), ui.canvas.Pt.new(ox + 13.2 * s, oy + 8.1 * s), ink, 0u32)
 }
 
+/// Speech bubble with two lines of words.
+priv fn lyrics(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.5 * s, ink, caps: ui.CAP_ROUND }
+    let p = [(4.4f32, 2.6f32), (11.6f32, 2.6f32), (14.0f32, 5.0f32), (14.0f32, 8.8f32), (11.6f32, 11.2f32), (8.2f32, 11.2f32), (5.0f32, 14.0f32), (5.0f32, 11.2f32), (4.4f32, 11.2f32), (2.0f32, 8.8f32), (2.0f32, 5.0f32)]
+    for i in 0..p.len() {
+        let a = p[i]
+        let b = p[(i + 1) % p.len()]
+        c.line(island.icons.pt(ox, oy, s, a.0, a.1), island.icons.pt(ox, oy, s, b.0, b.1), st)
+    }
+    c.line(island.icons.pt(ox, oy, s, 5.2, 5.7), island.icons.pt(ox, oy, s, 10.8, 5.7), st)
+    c.line(island.icons.pt(ox, oy, s, 5.2, 8.3), island.icons.pt(ox, oy, s, 8.6, 8.3), st)
+}
+
 priv fn cup(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
     let st = ui.canvas.StrokeStyle { width: 1.5 * s, ink, caps: ui.CAP_ROUND }
     c.line(island.icons.pt(ox, oy, s, 3.0, 6.0), island.icons.pt(ox, oy, s, 11.0, 6.0), st)
@@ -246,10 +260,6 @@ priv fn diamond(mut c: ui.canvas.Ctx, cx: f32, cy: f32, h: f32, w: f32, ink: ui.
 }
 
 priv fn bar(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
-    let a = ui.canvas.Pt.new(x, y)
-    let b = ui.canvas.Pt.new(x + w, y)
-    let d = ui.canvas.Pt.new(x + w, y + h)
-    let e = ui.canvas.Pt.new(x, y + h)
-    c.tri_solid(a, b, d, ink, 0u32)
-    c.tri_solid(a, d, e, ink, 0u32)
+    // One flat-ended stroke. Two triangles leave a hairline where they meet.
+    c.line(ui.canvas.Pt.new(x + w * 0.5, y), ui.canvas.Pt.new(x + w * 0.5, y + h), ui.canvas.StrokeStyle { width: w, ink, caps: 0u32 })
 }

@@ -1,0 +1,245 @@
+namespace island.lyrics
+
+// Timed lyrics from lrclib.net. Free, no account. Off until the user turns them on,
+// because asking for a song tells that site its title, artist and length.
+
+const HOST: str = "https://lrclib.net/api/"
+/// Cells in one row of the lyrics pane.
+const ROW_CELLS: u64 = 32
+const MAX_LINES: u64 = 1000
+/// A version whose length differs more than this is timed differently.
+const LENGTH_SLACK_SECS: f64 = 3.0
+/// Light a line slightly early, so it is bright when it is sung.
+const LEAD_MS: u64 = 150
+
+@derive(Copy, Eq)
+pub enum Status { Off, Loading, Ready, Missing, Failed }
+
+/// One drawn row. A long line takes several rows.
+pub struct Row {
+    pub line: u64
+    pub text: str
+}
+
+pub struct Song {
+    /// The track these lyrics belong to, as sent to the child.
+    pub key: str
+    pub status: island.lyrics.Status
+    pub starts: Vec<u64>
+    pub rows: Vec<island.lyrics.Row>
+}
+
+pub fn blank(key: str, status: island.lyrics.Status) -> island.lyrics.Song {
+    island.lyrics.Song { key: key.clone(), status, starts: [], rows: [] }
+}
+
+/// `title TAB artist TAB seconds`, or empty when there is no song to look up.
+pub fn key_of(m: island.music.NowPlaying) -> str {
+    if !(m.status is .Playing | .Paused) || m.title.is_empty() { return "" }
+    "${m.title}\t${m.artist}\t${m.duration_ms / 1000}"
+}
+
+/// The line being sung, or none before the first one.
+pub fn line_at(song: island.lyrics.Song, position_ms: u64) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..song.starts.len() {
+        if song.starts[i] > position_ms + LEAD_MS { break }
+        found = .Some(i)
+    }
+    found
+}
+
+/// Read LRC text. One line can carry several times. Lines without a time are dropped.
+pub fn parse(key: str, text: str) -> island.lyrics.Song {
+    let timed: Vec<(u64, str)> = []
+    for raw in text.split("\n") {
+        let rest = raw.trim()
+        let times: Vec<u64> = []
+        while rest.starts_with("[") {
+            let close = rest.find("]") catch { std.NotFound { .. } => break }
+            let .Some(ms) = island.lyrics.stamp(rest[1..close]) else { break }
+            times.push(ms)
+            rest = rest[close + 1..].trim()
+        }
+        for ms in times {
+            if timed.len() < MAX_LINES { timed.push((ms, rest.clone())) }
+        }
+    }
+    timed.sort_by_key({ pair => pair.0 })
+    let song = island.lyrics.blank(key, if timed.is_empty() { .Missing } else { .Ready })
+    for pair in timed {
+        let line = song.starts.len()
+        song.starts.push(pair.0)
+        // A timed empty line is a break in the singing.
+        for text in island.lyrics.wrap(if pair.1.is_empty() { "♪" } else { pair.1.clone() }, ROW_CELLS) {
+            song.rows.push(island.lyrics.Row { line, text: text.clone() })
+        }
+    }
+    song
+}
+
+/// `mm:ss`, `mm:ss.x`, `mm:ss.xx` or `mm:ss.xxx`, in milliseconds.
+fn stamp(text: str) -> Option<u64> {
+    let halves = text.split(":")
+    if halves.len() != 2 { return .None }
+    let secs = halves[1].split(".")
+    if secs.len() > 2 { return .None }
+    let .Some(m) = island.lyrics.digits(halves[0]) else { return .None }
+    let .Some(s) = island.lyrics.digits(secs[0]) else { return .None }
+    let ms: u64 = 0
+    if secs.len() == 2 {
+        let .Some(part) = island.lyrics.digits(secs[1]) else { return .None }
+        ms = if secs[1].len() == 1 { part * 100 } else if secs[1].len() == 2 { part * 10 } else { part }
+    }
+    .Some((m * 60 + s) * 1000 + ms)
+}
+
+fn digits(text: str) -> Option<u64> {
+    if text.is_empty() || text.len() > 3 { return .None }
+    let n = std.num.parse_u64(text) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    .Some(n)
+}
+
+fn cells(text: str) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let c = std.text.cluster_at(text, at)
+        n += c.width
+        at = c.end
+    }
+    n
+}
+
+/// Break at spaces. A word wider than a row, or text without spaces, breaks between characters.
+pub fn wrap(text: str, width: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let row: str = ""
+    let used: u64 = 0
+    for word in text.split(" ") {
+        let w = island.lyrics.cells(word)
+        if w == 0 { continue }
+        if used > 0 && used + 1 + w <= width {
+            row.push(" ")
+            row.push(word)
+            used += 1 + w
+            continue
+        }
+        if used > 0 { out.push(row.clone()) }
+        row = ""
+        used = 0
+        let at: u64 = 0
+        while at < word.len() {
+            let c = std.text.cluster_at(word, at)
+            if used > 0 && used + c.width > width {
+                out.push(row.clone())
+                row = ""
+                used = 0
+            }
+            row.push(word[at..c.end])
+            used += c.width
+            at = c.end
+        }
+    }
+    if used > 0 { out.push(row) }
+    out
+}
+
+/// Child side. First line: `ok`, `missing` or `failed`. Second line: the key. Then LRC text.
+pub fn fetch(key: str) -> str needs { std.sys.Process } {
+    let parts = key.split("\t")
+    if parts.len() != 3 { return "failed\n$key\n" }
+    let title = parts[0]
+    let artist = parts[1]
+    let secs = parts[2]
+    let exact = island.lyrics.ask("get", title, artist, secs) ?? ""
+    if island.lyrics.synced(exact) is .Some(lrc) { return "ok\n$key\n$lrc" }
+    // Apple Music adds "(feat. …)" and similar to titles. The search goes without them.
+    let listed = island.lyrics.ask("search", island.lyrics.plain_title(title), artist, "") ?? ""
+    let length = std.num.parse_u64(secs) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    match island.lyrics.closest(listed, length.to_f64()) {
+        .Some(lrc) => if lrc.is_empty() { "missing\n$key\n" } else { "ok\n$key\n$lrc" }
+        .None => "failed\n$key\n"
+    }
+}
+
+/// Main app side. None when the reply is for another song.
+pub fn read_reply(key: str, reply: str) -> Option<island.lyrics.Song> {
+    let status = reply.split("\n")[0]
+    let head = "$status\n$key\n"
+    if !reply.starts_with(head) { return .None }
+    match status {
+        "ok" => .Some(island.lyrics.parse(key, reply[head.len()..]))
+        "missing" => .Some(island.lyrics.blank(key, .Missing))
+        _ => .Some(island.lyrics.blank(key, .Failed))
+    }
+}
+
+pub fn plain_title(title: str) -> str {
+    for mark in [" (", " ["] {
+        let at = title.find(mark) ?? 0
+        if at > 0 { return title[..at].clone() }
+    }
+    title.clone()
+}
+
+fn ask(path: str, title: str, artist: str, secs: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/curl")
+    std.sys.timeout(mut cmd, 12000000000)
+    // -q skips the user's .curlrc.
+    for arg in ["-q", "-sS", "--proto", "=https", "--max-time", "10", "--max-filesize", "2000000", "-G"] {
+        std.sys.arg(mut cmd, arg)
+    }
+    let fields: Vec<str> = ["track_name=$title", "artist_name=$artist"]
+    if !secs.is_empty() && secs != "0" { fields.push("duration=$secs") }
+    for field in fields {
+        std.sys.arg(mut cmd, "--data-urlencode")
+        std.sys.arg(mut cmd, field)
+    }
+    std.sys.arg(mut cmd, "$HOST$path")
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return .None }
+    if out.timed_out || !(out.status is .Code { code } && code == 0) { return .None }
+    .Some(out.stdout)
+}
+
+/// Timed lyrics in one record. None when the record has none or is not a record.
+pub fn synced(body: str) -> Option<str> {
+    let cur = std.json.Cursor.new(std.bytes.of_str(body))
+    let lrc = cur.opt_str("syncedLyrics") catch { std.json.Bad { .. } => return .None }
+    if lrc is .Some(text) && !text.trim().is_empty() { .Some(text) } else { .None }
+}
+
+/// The timed lyrics whose length is nearest. Empty when no result fits. None when the reply is not a list.
+pub fn closest(body: str, secs: f64) -> Option<str> {
+    let cur = std.json.Cursor.new(std.bytes.of_str(body))
+    let kind = cur.kind() catch { std.json.Bad { .. } => return .None }
+    if !(kind is .Array) { return .None }
+    let best: str = ""
+    let gap = LENGTH_SLACK_SECS
+    loop {
+        let next = cur.next_elem() catch { std.json.Bad { .. } => return .None }
+        let .Some(item) = next else { break }
+        let length = item.opt_f64("duration") catch { std.json.Bad { .. } => .None }
+        let away = std.f64.abs((length ?? -1000.0) - secs)
+        if away > gap || away == gap && !best.is_empty() { continue }
+        let lrc = item.opt_str("syncedLyrics") catch { std.json.Bad { .. } => .None }
+        if lrc is .Some(text) && !text.trim().is_empty() {
+            best = text
+            gap = away
+        }
+    }
+    .Some(best)
+}
+
+fn switch_path(home: str) -> str {
+    std.path.join(island.alerts.support_dir(home), "lyrics.on")
+}
+
+pub fn enabled(home: str) -> bool needs { std.sys.Fs } { island.alerts.marked(island.lyrics.switch_path(home)) }
+
+pub fn set_enabled(home: str, on: bool) -> bool needs { std.sys.Fs } {
+    island.alerts.set_marked(home, island.lyrics.switch_path(home), on)
+}

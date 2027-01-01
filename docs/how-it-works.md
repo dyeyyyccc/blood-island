@@ -59,6 +59,7 @@ When a log cannot be read completely, the tool says **unavailable**. A wrong num
 | `scan*.blood`, `usage*.blood`, `week.blood` | Reading and adding up AI usage |
 | `alerts.blood`, `drip.blood` | Hooks, alert events, blood drip |
 | `music.blood`, `scan_music.blood` | Apple Music |
+| `lyrics.blood`, `lyrics_view.blood` | Lyrics lookup, timing and display |
 | `macos/` | App bundle, disk image and the setup app (Swift) |
 
 Slow work, such as reading logs or asking Music, runs in a child process so the island never stalls.

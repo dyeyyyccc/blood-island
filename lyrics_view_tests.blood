@@ -1,0 +1,49 @@
+namespace island.lyricsview
+
+test "the middle of a wrapped line is the middle of its rows" {
+    let song = island.lyrics.parse("k", "[00:01.00]one\n[00:02.00]a line that is long enough to need two rows\n[00:03.00]three")
+    assert song.rows.len() == 4
+    assert island.lyricsview.middle(song, 0) == 17.0
+    assert island.lyricsview.middle(song, 1) == 54.0
+    assert island.lyricsview.middle(song, 2) == 91.0
+}
+
+test "rows are gone before the pane cuts them" {
+    assert island.lyricsview.fade(77.0) == 1.0
+    assert island.lyricsview.fade(10.0) == 0.0
+    assert island.lyricsview.fade(144.0) == 0.0
+}
+
+struct Probe {
+    lyrics: island.lyrics.Song
+    seen: Vec<island.Msg>
+}
+
+fn probe_draw(p: Probe, mut v: ui.View<island.Msg>) {
+    v.col("root", ui.Box { w: .Fixed { pt: island.layout.PAGE_W }, h: .Fixed { pt: island.layout.PAGE_H } }) { mut v =>
+        island.musicview.draw(island.demo.music(), mut v, 1.0, ui.ImageId.none(), island.theme.music(), 10.0, p.lyrics)
+    }
+}
+
+fn probe_on(mut p: Probe, move msg: island.Msg, move cmds: ui.Cmds<island.Msg>) -> ui.Cmds<island.Msg> {
+    p.seen.push(msg)
+    cmds
+}
+
+test "the lyrics button and the heart answer a click in both layouts" {
+    for open in [false, true] {
+        let w = ui.Scene.open<island.Msg>(128, island.layout.PAGE_W, island.layout.PAGE_H)
+        let sh = ui.Window.headless(.Dark)
+        let app = Probe { lyrics: if open { island.demo.lyrics() } else { island.lyrics.blank("", .Off) }, seen: [] }
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, probe_draw)
+        // The transport row is 268 wide and centred in its column. The last 36 are the button.
+        let end: f32 = if open { 18.0 + 268.0 } else { 180.0 + (386.0 + 268.0) * 0.5 }
+        for at in [(end - 18.0, 142.0f32), (end - 58.0, 142.0f32)] {
+            w.input_with(mut app, .Down { x: at.0, y: at.1 }, probe_draw, probe_on)
+            w.input_with(mut app, .Up { x: at.0, y: at.1 }, probe_draw, probe_on)
+        }
+        assert app.seen.len() == 2
+        assert app.seen[0] is .Lyrics
+        assert app.seen[1] is .Favorite
+    }
+}

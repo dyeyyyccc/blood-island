@@ -27,10 +27,27 @@ pub fn draw_collapsed_placed(s_music: island.music.NowPlaying, timer: island.tim
 
 /// Open music page. Large art, title, artist, progress, and transport.
 /// `art` may be none, which draws a placeholder.
-pub fn draw(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, opacity: f32, art: ui.ImageId, accent: ui.Color, elapsed: f32) {
+pub fn draw(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, opacity: f32, art: ui.ImageId, accent: ui.Color, elapsed: f32, lyrics: island.lyrics.Song) {
     v.row("music-page", ui.Box { w: .Fill, h: .Fill, gap: 20.0, align: .Center, pad: ui.Insets.xy(18.0, 12.0), style: v.style(island.theme.lit_card(opacity, accent, if music.status is .Playing | .Paused { 0.34 } else { 0.10 }, island.anim.enter(elapsed, 0))) }) { mut v =>
         if !(music.status is .Playing | .Paused) {
             island.musicview.draw_empty(music, mut v, opacity)
+            return
+        }
+        if !(lyrics.status is .Off) {
+            v.col("music-beside", ui.Box { w: .Fixed { pt: SIDE_W }, gap: 6.0, align: .Start, justify: .Center, style: v.style(ui.Style { opacity: island.anim.enter(elapsed, 1) }) }) { mut v =>
+                v.row("music-head", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
+                    island.musicview.draw_live_art(music, mut v, "art-small", 56.0, 10.0, art, opacity)
+                    v.col("music-names", ui.Box { w: .Fill, gap: 2.0, align: .Start }) { mut v =>
+                        v.text("music-title", ui.tokens.fit(island.music.status_title(music), 24, .Right), v.style(ui.Style { color: .Some(island.theme.ink()), font: ui.Font.sized(15.0, ui.FACE_BOLD), opacity }))
+                        v.text("music-artist", ui.tokens.fit(music.artist, 28, .Right), v.style(ui.Style { color: .Some(island.theme.mute()), font: ui.Font.sized(13.0, ui.FACE_MEDIUM), opacity }))
+                    }
+                }
+                island.musicview.draw_progress(music, mut v, opacity, SIDE_W, accent)
+                island.musicview.draw_transport(music, mut v, opacity, accent, true)
+            }
+            v.col("music-lyrics", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { opacity: island.anim.enter(elapsed, 2) }) }) { mut v =>
+                island.lyricsview.draw(lyrics, music.position_ms, mut v, opacity)
+            }
             return
         }
         island.musicview.draw_live_art(music, mut v, "art", island.theme.ART, 14.0, art, opacity)
@@ -49,10 +66,19 @@ pub fn draw(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, opacity:
             }))
             // Open page, minus this card's padding, the art, and the gap.
             island.musicview.draw_progress(music, mut v, opacity, island.layout.PAGE_W - 36.0 - island.theme.ART - 20.0, accent)
-            v.row("music-transport", ui.Box { w: .Fill, justify: .Center }) { mut v =>
-                island.musicview.draw_controls(music, mut v, opacity, accent)
-            }
+            island.musicview.draw_transport(music, mut v, opacity, accent, false)
         }
+    }
+}
+
+/// Left side of the page while the lyrics are open.
+const SIDE_W: f32 = 268.0
+
+/// The shared controls, and the switch for the lyrics.
+fn draw_transport(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, opacity: f32, accent: ui.Color, lyrics_on: bool) {
+    v.row("music-transport", ui.Box { w: .Fill, gap: 4.0, justify: .Center, align: .Center }) { mut v =>
+        island.musicview.draw_controls(music, mut v, opacity, accent)
+        island.musicview.icon_btn(mut v, "lyrics-btn", if lyrics_on { "Hide lyrics" } else { "Show lyrics from lrclib.net" }, "lyrics", .Lyrics, opacity, if lyrics_on { accent } else { island.theme.mute() })
     }
 }
 
@@ -374,7 +400,7 @@ pub fn play_btn(mut v: ui.View<island.Msg>, key: str, label: str, playing: bool,
 }
 
 fn icon_btn(mut v: ui.View<island.Msg>, key: str, label: str, symbol: str, msg: island.Msg, opacity: f32, ink: ui.Color) {
-    let glyph = if symbol == "shuffle" || symbol == "heart" { 16.0 } else { 19.0 }
+    let glyph = if symbol == "shuffle" || symbol == "heart" || symbol == "lyrics" { 16.0 } else { 19.0 }
     v.stack(key, ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 36.0 } }) { mut v =>
         island.icons.draw_box(mut v, "$key-icon", symbol, 36.0, glyph, ink.with_alpha(opacity))
         island.chrome.hit(mut v, "$key-hit", label, .Fixed { pt: 36.0 }, .Fixed { pt: 36.0 }, 18.0, msg, opacity)

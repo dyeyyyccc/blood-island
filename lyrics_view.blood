@@ -1,0 +1,75 @@
+namespace island.lyricsview
+
+pub const PANE_W: f32 = 260.0
+pub const PANE_H: f32 = 154.0
+const ROW_H: f32 = 20.0
+/// Extra room above the first row of a line, so wrapped rows read as one line.
+const LINE_GAP: f32 = 7.0
+
+/// The lyrics scroll so the line being sung stays in the middle. Rows fade out before the
+/// pane's edge, so a row is never cut.
+pub fn draw(song: island.lyrics.Song, position_ms: u64, mut v: ui.View<island.Msg>, opacity: f32) {
+    v.col("lyrics", ui.Box { w: .Fixed { pt: PANE_W }, h: .Fixed { pt: PANE_H }, align: .Start, justify: if song.status is .Ready { .Start } else { .Center }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if !(song.status is .Ready) {
+            let words = island.lyricsview.note(song.status)
+            v.text("lyrics-note", words.0, v.style(ui.Style { color: .Some(island.theme.ink()), font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), opacity }))
+            v.text_box("lyrics-hint", words.1, .Fill, .Hug, v.style(ui.Style { color: .Some(island.theme.mute()), font: island.theme.caption_font(), opacity }))
+            return
+        }
+        let live = island.lyrics.line_at(song, position_ms)
+        let scroll = v.spring("lyrics-scroll", island.lyricsview.middle(song, live ?? 0), motion.SETTLE)
+        let y: f32 = PANE_H * 0.5 - scroll
+        let begun = false
+        for i in 0..song.rows.len() {
+            let row = song.rows[i]
+            let h = island.lyricsview.row_h(song, i)
+            let top = y
+            y += h
+            if top < 0.0 { continue }
+            if y > PANE_H { break }
+            if !begun {
+                v.spacer("lyrics-lead", .Fill, .Fixed { pt: top })
+                begun = true
+            }
+            let hot = v.spring("lyrics-hot-$i", if live == .Some(row.line) { 1.0 } else { 0.0 }, motion.SNAP)
+            v.col("lyrics-row-$i", ui.Box { w: .Fill, h: .Fixed { pt: h }, justify: .End, align: .Start }) { mut v =>
+                v.text("lyrics-text-$i", row.text, v.style(ui.Style {
+                    color: .Some(island.theme.mute().mix_srgb(island.theme.ink(), hot))
+                    font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+                    opacity: opacity * island.lyricsview.fade(top + h * 0.5) * (0.55 + 0.45 * hot)
+                }))
+            }
+        }
+    }
+}
+
+fn row_h(song: island.lyrics.Song, i: u64) -> f32 {
+    if i == 0 || song.rows[i].line != song.rows[i - 1].line { ROW_H + LINE_GAP } else { ROW_H }
+}
+
+/// Distance from the top of the lyrics to the middle of `line`.
+pub fn middle(song: island.lyrics.Song, line: u64) -> f32 {
+    let y: f32 = 0.0
+    let from: f32 = 0.0
+    for i in 0..song.rows.len() {
+        if song.rows[i].line > line { break }
+        let h = island.lyricsview.row_h(song, i)
+        if song.rows[i].line == line && (i == 0 || song.rows[i - 1].line != line) { from = y + LINE_GAP }
+        y += h
+    }
+    (from + y) * 0.5
+}
+
+/// Full in the middle, nothing at the edge.
+pub fn fade(y: f32) -> f32 {
+    let edge = if y < PANE_H * 0.5 { y } else { PANE_H - y }
+    island.layout.clamp01((edge - 12.0) / 36.0)
+}
+
+pub fn note(status: island.lyrics.Status) -> (str, str) {
+    match status {
+        .Missing => ("No lyrics for this song", "lrclib.net has no timed lyrics for it.")
+        .Failed => ("Could not load lyrics", "Check your connection, then turn lyrics off and on.")
+        _ => ("Finding lyrics…", "Looking on lrclib.net")
+    }
+}
