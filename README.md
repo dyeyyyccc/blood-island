@@ -22,9 +22,11 @@ The app is not notarized by Apple, so macOS can show a warning the first time. [
 
 ![A drop of blood above a card that says Claude Code needs you](screenshots/alert-hang.png)
 
-**Controls Apple Music.** Play, skip, seek, shuffle and favourite. The colours come from the album cover.
+**Controls Apple Music.** Play, skip, seek, shuffle and favourite. The colours come from the album cover. Turn on lyrics and they follow the song.
 
 ![Music page with artwork and a seek bar](screenshots/music.png)
+
+![Music page with lyrics that follow the song](screenshots/lyrics.png)
 
 **Keeps you focused.** Run a session, take a break, and see how many you finished today.
 
@@ -38,7 +40,7 @@ The screenshots use invented sample data.
 
 ## Privacy
 
-Blood Island reads files that are already on your Mac. It does not read login tokens, cookies or the keychain, and it does not store your prompts. Alerts are off until you turn them on. [Alerts](docs/how-it-works.md#alerts) lists exactly what an alert keeps.
+Blood Island reads files that are already on your Mac. It does not read login tokens, cookies or the keychain, and it does not store your prompts. Alerts and lyrics are off until you turn them on. Lyrics are the only part that uses the internet: they send the song title, artist and length to [lrclib.net](https://lrclib.net). [Alerts](docs/how-it-works.md#alerts) lists exactly what an alert keeps.
 
 ## Docs
 

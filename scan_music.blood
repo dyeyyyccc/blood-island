@@ -78,7 +78,10 @@ fn attach_artwork(line: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys
     if !(parsed.status is .Playing | .Paused) { return island.music.encode_scan(parsed) }
     let dest = island.scan.artwork_dest_from_args(std.os.args())
     if dest.is_empty() { return island.music.encode_scan(parsed) }
+    let asked = std.perf.now_ns()
     let wrote = island.scan.write_artwork(dest)
+    // The song kept playing while the cover was copied.
+    if parsed.status is .Playing { parsed.position_ms += (std.perf.now_ns() - asked) / 1000000 }
     if wrote.is_empty() { return island.music.encode_scan(parsed) }
     island.music.encode_scan(island.music.with_artwork(parsed, wrote))
 }

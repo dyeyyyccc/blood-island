@@ -29,6 +29,7 @@ pub enum Msg {
     Break(u64)
     Shuffle
     Favorite
+    Lyrics
 }
 
 pub struct State {
@@ -107,6 +108,8 @@ pub struct State {
     week_tried: i64
     /// The window is in its resting place, so it can shrink to the pill.
     tight: bool
+    lyrics_on: bool
+    lyrics: island.lyrics.Song
 }
 
 fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
@@ -320,7 +323,7 @@ fn draw_tab_page(s: State, tab: island.tabs.Tab, mut v: ui.View<Msg>, opacity: f
                     accent: s.accent
                     elapsed
                 }, mut v, opacity)
-                .Music => island.musicview.draw(s.music, mut v, opacity, s.music_art, s.accent, elapsed)
+                .Music => island.musicview.draw(s.music, mut v, opacity, s.music_art, s.accent, elapsed, s.lyrics)
                 .Timer => island.timerview.draw(s.timer, if s.today is .Some(d) { island.focus.on_day(s.focus, std.time.days_from_civil(d)) } else { island.focus.none() }, mut v, opacity, s.reduce_motion, elapsed)
                 .Usage => island.usageview.draw(s.usage, s.week, s.today, s.usage_note, mut v, opacity, elapsed)
             }
@@ -404,6 +407,12 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } 
             s.music.favorite = !s.music.favorite
             s.pending_music = "favorite"
         }
+        .Lyrics => {
+            s.lyrics_on = !s.lyrics_on
+            s.lyrics = island.lyrics.blank("", .Off)
+            s.enter_t = 0.0
+            if !s.demo_sample { let _ = island.lyrics.set_enabled(s.home, s.lyrics_on) }
+        }
     }
 }
 
@@ -486,13 +495,22 @@ const TIMER_TICK_MS: i64 = 250
 const ANIM_TICK_MS: i64 = 16
 /// The closed music bars are three points wide, so 30 steps a second look the same as 60.
 const BARS_TICK_MS: i64 = 33
+/// Soon enough that a lyric lights up with the voice.
+const LYRICS_TICK_MS: i64 = 100
+/// Two readings of the song position differ by this much from timing alone.
+const POSITION_JITTER_MS: u64 = 250
 
 fn tick_interval_ms(s: State) -> i64 {
     if animating(s) { ANIM_TICK_MS }
     else if s.drip.phase is .Hang { island.drip.HANG_TICK_MS }
     else if !s.reduce_motion && !s.want_open && island.musicview.collapsed_kind(s.music, s.timer, s.approval) == "playing" { BARS_TICK_MS }
+    else if lyrics_open(s) && s.music.status is .Playing { LYRICS_TICK_MS }
     else if s.timer.phase is .Running || s.alert_until_ms > 0 || s.approval is .Some(_) || s.music.status is .Playing { TIMER_TICK_MS }
     else { ALERT_POLL_MS }
+}
+
+fn lyrics_open(s: State) -> bool {
+    s.lyrics_on && s.want_open && s.tab is .Music && !s.settings_open && s.alert_line.is_empty()
 }
 
 fn watchdog_due(now_ms: u64, started_ms: u64, limit_ms: u64) -> bool {
@@ -810,6 +828,8 @@ fn fresh_state_demo(demo_open: bool, demo_sample: bool, demo_alert: str, work_di
         week: []
         week_tried: 0
         tight: false
+        lyrics_on: false
+        lyrics: island.lyrics.blank("", .Off)
     }
 }
 
@@ -1081,7 +1101,11 @@ fn poll_files(mut s: State) needs { std.sys.Fs } {
     if s.music_busy {
         match read_job_text(music_path) {
             .Some(text) => {
+                let was = s.music.clone()
                 s.music = island.music.parse_scan(text)
+                // Do not step back for a late reading, or the lyrics flicker between two lines.
+                let same = s.music.status is .Playing && was.status is .Playing && s.music.title == was.title
+                if same && was.position_ms > s.music.position_ms && was.position_ms - s.music.position_ms < POSITION_JITTER_MS { s.music.position_ms = was.position_ms }
                 s.music_busy = false
             }
             .None => {}
@@ -1147,6 +1171,29 @@ fn start_week_job(mut s: State) -> Option<std.sys.IoChild> needs { std.sys.Fs, s
     if s.demo_sample || s.week_tried == day || island.week.covers(s.week, day) { return .None }
     s.week_tried = day
     spawn_child(s, "--scan-week", island.week.path(s.home), "week.txt")
+}
+
+/// Look up the song on the open Music page. Nothing is sent while that page is closed.
+fn sync_lyrics(mut s: State, move job: Option<std.sys.IoChild>) -> Option<std.sys.IoChild> needs { std.sys.Fs, std.sys.Process } {
+    let key = if s.lyrics_on { island.lyrics.key_of(s.music) } else { "" }
+    if key != s.lyrics.key && (key.is_empty() || lyrics_open(s)) {
+        abort_job(move job)
+        if s.demo_sample {
+            s.lyrics = island.demo.lyrics()
+            s.lyrics.key = key
+            return .None
+        }
+        s.lyrics = island.lyrics.blank(key, if key.is_empty() { .Off } else { .Loading })
+        if key.is_empty() { return .None }
+        return spawn_child(s, "--lyrics", key, "lyrics.txt")
+    }
+    if s.lyrics.status is .Loading && job is .None {
+        let reply = read_job_text(std.path.join(s.work_dir, "lyrics.txt")) ?? ""
+        // The song can change while the page is closed, so this answers the song that was asked for.
+        let asked = s.lyrics.key.clone()
+        s.lyrics = island.lyrics.read_reply(asked, reply) ?? island.lyrics.blank(asked, .Failed)
+    }
+    move job
 }
 
 fn maybe_spawn(mut s: State, pending_music: str, mut music_job: Option<std.sys.IoChild>, mut usage_job: Option<std.sys.IoChild>) needs { std.sys.Fs, std.sys.Process } {
@@ -1236,6 +1283,11 @@ fn run_child(args: Vec<str>) -> u8 needs { std.sys.Host } {
         std.sys.Fs.write_atomic(out, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => return 1 }
         return 0
     }
+    if mode == "--lyrics" {
+        if args.len() < 3 { return 2 }
+        std.sys.Fs.write_atomic(args[2], std.bytes.of_str(island.lyrics.fetch(args[1]))) catch { std.sys.IoError { .. } => return 1 }
+        return 0
+    }
     if mode == "--alert" {
         return run_alert(args)
     }
@@ -1302,7 +1354,7 @@ fn parse_demo_args(args: Vec<str>) -> (bool, u64, bool, str) {
     (demo, focus_secs, sample, alert)
 }
 
-/// `--demo-tab home|music|timer|usage|settings` picks the first open page.
+/// `--demo-tab home|music|timer|usage|settings|lyrics` picks the first open page.
 fn demo_tab(args: Vec<str>) -> str { flag_value(args, "--demo-tab") }
 
 fn flag_value(args: Vec<str>, flag: str) -> str {
@@ -1364,6 +1416,10 @@ pub fn main() -> u8 {
         }
         let page = demo_tab(std.os.args())
         s.settings_open = page == "settings"
+        if page == "lyrics" {
+            s.lyrics_on = true
+            page = "music"
+        }
         for i in 0..4 {
             let tab = island.tabs.from_index(i)
             if page == island.tabs.key(tab) {
@@ -1406,6 +1462,7 @@ pub fn main() -> u8 {
         s.home = home.clone()
         if !sample { s.focus = island.focus.decode(read_job_text(island.focus.path(home)) ?? "") }
         s.alerts_muted = island.alerts.muted(home)
+        if !sample { s.lyrics_on = island.lyrics.enabled(home) }
         s.reduce_motion = island.motionpref.enabled(false)
         s.last_reduce_ms = now_ms()
         let alerts_dir = island.alerts.alert_dir(home)
@@ -1420,6 +1477,7 @@ pub fn main() -> u8 {
         let usage_job: Option<std.sys.IoChild> = .None
         let setup_job: Option<std.sys.IoChild> = .None
         let week_job: Option<std.sys.IoChild> = .None
+        let lyrics_job: Option<std.sys.IoChild> = .None
         s.setup_requested = !demo && !sample && focus_secs == 0 && demo_alert.is_empty() && read_job_text(std.path.join(island.alerts.support_dir(home), "setup-v1")) is .None
         while r.next(mut s, shell, draw, on) {
             if quit_signal_pending(signals) { break }
@@ -1463,6 +1521,7 @@ pub fn main() -> u8 {
                 sync_demo_art(mut s, mut w)
             }
             note_changes(mut s)
+            lyrics_job = sync_lyrics(mut s, poll_job(move lyrics_job))
             if week_job is .None {
                 abort_job(move week_job)
                 week_job = start_week_job(mut s)
@@ -1484,6 +1543,7 @@ pub fn main() -> u8 {
         abort_job(move music_job)
         abort_job(move usage_job)
         abort_job(move week_job)
+        abort_job(move lyrics_job)
         let _ = write_timer(s)
         let cleaned = try {
             std.sys.Fs.remove_tree(work)?

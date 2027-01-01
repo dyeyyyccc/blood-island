@@ -324,13 +324,19 @@ pub fn take_events(home: str) -> Vec<island.alerts.Event> needs { std.sys.Fs } {
     out
 }
 
-pub fn muted(home: str) -> bool needs { std.sys.Fs } {
-    let path = island.alerts.mute_path(home)
+pub fn muted(home: str) -> bool needs { std.sys.Fs } { island.alerts.marked(island.alerts.mute_path(home)) }
+
+pub fn set_muted(home: str, mute: bool) -> bool needs { std.sys.Fs } {
+    island.alerts.set_marked(home, island.alerts.mute_path(home), mute)
+}
+
+/// A saved switch is a file in the support folder. It is on when the file is there.
+pub fn marked(path: str) -> bool needs { std.sys.Fs } {
     let st = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return false }
     st.kind is .File
 }
 
-pub fn set_muted(home: str, mute: bool) -> bool needs { std.sys.Fs } {
+pub fn set_marked(home: str, path: str, on: bool) -> bool needs { std.sys.Fs } {
     let dir = island.alerts.support_dir(home)
     let made = try {
         std.sys.Fs.make_dir_all(dir)?
@@ -339,10 +345,9 @@ pub fn set_muted(home: str, mute: bool) -> bool needs { std.sys.Fs } {
         std.sys.IoError { .. } => false
     }
     if !made { return false }
-    let path = island.alerts.mute_path(home)
-    if mute {
+    if on {
         let wrote = try {
-            std.sys.Fs.write_atomic(path, std.bytes.of_str("muted\n"))?
+            std.sys.Fs.write_atomic(path, std.bytes.of_str("on\n"))?
             true
         } catch {
             std.sys.IoError { .. } => false
@@ -355,7 +360,7 @@ pub fn set_muted(home: str, mute: bool) -> bool needs { std.sys.Fs } {
     } catch {
         std.sys.IoError { .. } => false
     }
-    removed || !island.alerts.muted(home)
+    removed || !island.alerts.marked(path)
 }
 
 fn restrict_dir(path: str) needs { std.sys.Process } {

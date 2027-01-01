@@ -5,6 +5,7 @@ Short steps for one task each.
 - [Get alerts from Claude Code and Codex](#get-alerts-from-claude-code-and-codex)
 - [Mute or remove alerts](#mute-or-remove-alerts)
 - [Let Blood Island control Music](#let-blood-island-control-music)
+- [Show lyrics](#show-lyrics)
 - [Quit the app](#quit-the-app)
 - [Build from source](#build-from-source)
 - [Make a disk image](#make-a-disk-image)
@@ -40,6 +41,16 @@ To remove the hooks from a source build:
 ## Let Blood Island control Music
 
 If you chose **Don't Allow** the first time, open **System Settings → Privacy & Security → Automation** and turn on **Music** under Blood Island. macOS can ask again after an update.
+
+## Show lyrics
+
+1. Play a song in Apple Music.
+2. Open the island and choose the **Music** page.
+3. Click the speech bubble next to the heart.
+
+Click it again to hide the lyrics. Blood Island remembers your choice. This sends the song title, artist and length to lrclib.net.
+
+If the page says **Could not load lyrics**, check your connection, then turn lyrics off and on.
 
 ## Quit the app
 

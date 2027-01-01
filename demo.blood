@@ -19,6 +19,11 @@ pub fn music() -> island.music.NowPlaying {
     }
 }
 
+/// Invented words, timed around the sample position.
+pub fn lyrics() -> island.lyrics.Song {
+    island.lyrics.parse("demo", "[01:06.00]Salt on the window, lamps on the quay\n[01:10.50]The ferry hums low in the dark\n[01:14.00]\n[01:17.00]Leave a light on the north side, I'll row by its glow\n[01:22.50]Past the old pier and the bell\n[01:26.00]Every wave has a name I know\n[01:30.00]And none of them ever will tell")
+}
+
 pub fn usage() -> island.usage.Report {
     island.usage.Report {
         claude: island.usage.reading("Claude Code", .Ready, island.demo.counts(12345), "sample")

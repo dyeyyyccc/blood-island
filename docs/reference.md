@@ -7,7 +7,7 @@ Facts about Blood Island: pages, notices, flags, files and permissions. To learn
 | Page | What it shows | Controls |
 | --- | --- | --- |
 | Home | Current track, date, battery, focus timer, AI tokens today | Music controls, start or pause the timer, open Usage |
-| Music | Artwork, title, artist, seek bar | Shuffle, previous, play or pause, next, favourite. Click or drag the seek bar to move through the song. |
+| Music | Artwork, title, artist, seek bar, lyrics if you turn them on | Shuffle, previous, play or pause, next, favourite, lyrics. Click or drag the seek bar to move through the song. |
 | Timer | Draining ring, countdown, sessions finished today | 5, 15, 25 and 50 minute presets, start or pause, reset, +5 min, breaks |
 | Usage | Tokens today, the last seven days, one bar for each tool | None |
 | Settings | Alert state | Mute alerts, Set up…, Quit |
@@ -37,6 +37,13 @@ An open island or an alert cancels the notice.
 - **+5 min** stops adding time at 99 minutes.
 - A 5 or 15 minute break is offered when a focus session ends. After the break, the timer goes back to your focus length.
 - A timer that was running when the app closed comes back paused.
+
+## Lyrics
+
+- The lyrics come from [lrclib.net](https://lrclib.net), a free public database. No account is needed.
+- Blood Island sends the song title, artist and length, and only while lyrics are on and the Music page is open.
+- Lyrics are not saved on your Mac.
+- Only lyrics with timing are shown. If none match the song, the page says **No lyrics for this song**.
 
 ## AI usage
 
@@ -75,7 +82,7 @@ Run these with the `island` binary that `blood build` creates.
 | --- | --- |
 | `--demo-expanded` | Opens the island and keeps it open |
 | `--demo-sample` | Shows invented sample data and a **Demo** label |
-| `--demo-tab home\|music\|timer\|usage\|settings` | Opens on that page |
+| `--demo-tab home\|music\|timer\|usage\|settings\|lyrics` | Opens on that page |
 | `--demo-alert approval\|input\|done` | Shows one invented alert |
 | `--demo-peek track\|power\|focus` | Holds one closed-pill notice. Use it with `--demo-sample`. |
 | `--focus-seconds N` | Sets a short focus session |
@@ -95,6 +102,7 @@ Blood Island keeps its files in `~/Library/Application Support/Island`.
 | `usage.week` | Token totals for the last six finished days |
 | `alerts/` | Alert events that wait to be shown |
 | `alerts.mute` | Present when alerts are muted |
+| `lyrics.on` | Present when lyrics are on |
 
 ## Permissions
 
