@@ -3,12 +3,12 @@ namespace island.musicview
 /// Closed pill. Mini art and bars sit in the notch wings. Approval stays visible.
 /// Countdown wins over music while a timer is active. Idle is a plain pill, unless the battery is low.
 pub fn draw_collapsed(s_music: island.music.NowPlaying, timer: island.timer.Timer, approval: Option<island.alerts.Event>, mut v: ui.View<island.Msg>, opacity: f32) {
-    island.musicview.draw_collapsed_placed(s_music, timer, approval, .None, mut v, opacity, island.layout.COLLAPSED_W, island.musicview.clearance_screen(), ui.ImageId.none(), false, "")
+    island.musicview.draw_collapsed_placed(s_music, timer, approval, .None, mut v, opacity, island.layout.COLLAPSED_W, island.musicview.clearance_screen(), ui.ImageId.none(), false, "", island.theme.music())
 }
 
 /// Same closed pill, using live geometry and an uploaded mini artwork id.
 /// `main.blood` should call this once it has `pill_w`, `screen`, and the image.
-pub fn draw_collapsed_placed(s_music: island.music.NowPlaying, timer: island.timer.Timer, approval: Option<island.alerts.Event>, battery: Option<island.battery.Battery>, mut v: ui.View<island.Msg>, opacity: f32, pill_w: f32, screen: island.layout.Screen, art: ui.ImageId, reduce_motion: bool, finish_tool: str) {
+pub fn draw_collapsed_placed(s_music: island.music.NowPlaying, timer: island.timer.Timer, approval: Option<island.alerts.Event>, battery: Option<island.battery.Battery>, mut v: ui.View<island.Msg>, opacity: f32, pill_w: f32, screen: island.layout.Screen, art: ui.ImageId, reduce_motion: bool, finish_tool: str, accent: ui.Color) {
     let wings = island.layout.wing_centers(pill_w, screen)
     let left_w = island.musicview.wing_box(wings.0)
     let right_w = island.musicview.wing_box(pill_w - wings.1)
@@ -20,21 +20,21 @@ pub fn draw_collapsed_placed(s_music: island.music.NowPlaying, timer: island.tim
         }
         v.space()
         v.col("right-wing", ui.Box { w: .Fixed { pt: right_w }, h: .Hug, align: .Center, justify: .Center }) { mut v =>
-            island.musicview.draw_right_wing(s_music, timer, approval, battery, mut v, opacity, right_w, reduce_motion, finish_tool)
+            island.musicview.draw_right_wing(s_music, timer, approval, battery, mut v, opacity, right_w, reduce_motion, finish_tool, accent)
         }
     }
 }
 
 /// Open music page. Large art, title, artist, progress, and transport.
 /// `art` may be none, which draws a placeholder.
-pub fn draw(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, opacity: f32, art: ui.ImageId) {
-    v.row("music-page", ui.Box { w: .Fill, h: .Fill, gap: 20.0, align: .Center, pad: ui.Insets.xy(18.0, 12.0), style: v.style(island.theme.card(opacity)) }) { mut v =>
+pub fn draw(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, opacity: f32, art: ui.ImageId, accent: ui.Color, elapsed: f32) {
+    v.row("music-page", ui.Box { w: .Fill, h: .Fill, gap: 20.0, align: .Center, pad: ui.Insets.xy(18.0, 12.0), style: v.style(island.theme.lit_card(opacity, accent, if music.status is .Playing | .Paused { 0.34 } else { 0.10 }, island.anim.enter(elapsed, 0))) }) { mut v =>
         if !(music.status is .Playing | .Paused) {
             island.musicview.draw_empty(music, mut v, opacity)
             return
         }
-        island.musicview.draw_art(mut v, "art", island.theme.ART, 14.0, art, opacity)
-        v.col("music-meta", ui.Box { w: .Fill, gap: 6.0, align: .Start, justify: .Center }) { mut v =>
+        island.musicview.draw_live_art(music, mut v, "art", island.theme.ART, 14.0, art, opacity)
+        v.col("music-meta", ui.Box { w: .Fill, gap: 6.0, align: .Start, justify: .Center, style: v.style(ui.Style { opacity: island.anim.enter(elapsed, 1) }) }) { mut v =>
             v.col("music-title-box", ui.Box { w: .Fill, max_h: 50.0, style: v.style(ui.Style { clip_children: true, opacity }) }) { mut v =>
                 v.text_box("music-title", ui.tokens.fit(island.music.status_title(music), 64, .Right), .Fill, .Hug, v.style(ui.Style {
                     color: .Some(island.theme.ink())
@@ -48,9 +48,9 @@ pub fn draw(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, opacity:
                 opacity
             }))
             // Open page, minus this card's padding, the art, and the gap.
-            island.musicview.draw_progress(music, mut v, opacity, island.layout.PAGE_W - 36.0 - island.theme.ART - 20.0)
+            island.musicview.draw_progress(music, mut v, opacity, island.layout.PAGE_W - 36.0 - island.theme.ART - 20.0, accent)
             v.row("music-transport", ui.Box { w: .Fill, justify: .Center }) { mut v =>
-                island.musicview.draw_controls(music, mut v, opacity)
+                island.musicview.draw_controls(music, mut v, opacity, accent)
             }
         }
     }
@@ -170,7 +170,11 @@ fn draw_left_wing(music: island.music.NowPlaying, timer: island.timer.Timer, app
     if kind == "plain" && island.battery.low(battery) && battery is .Some(b) {
         island.icons.draw_battery(mut v, "low-battery", b, 22.0, opacity)
     }
-    if kind == "plain" || kind == "timer" { return }
+    if kind == "plain" { return }
+    if kind == "timer" {
+        island.timerview.draw_mini(timer, mut v, opacity)
+        return
+    }
     if kind == "approval" {
         match approval {
             .Some(ev) => {
@@ -187,7 +191,7 @@ fn draw_left_wing(music: island.music.NowPlaying, timer: island.timer.Timer, app
     island.musicview.draw_art(mut v, "mini-art", island.theme.ART_MINI, 4.0, art, opacity)
 }
 
-fn draw_right_wing(music: island.music.NowPlaying, timer: island.timer.Timer, approval: Option<island.alerts.Event>, battery: Option<island.battery.Battery>, mut v: ui.View<island.Msg>, opacity: f32, wing_w: f32, reduce_motion: bool, finish_tool: str) {
+fn draw_right_wing(music: island.music.NowPlaying, timer: island.timer.Timer, approval: Option<island.alerts.Event>, battery: Option<island.battery.Battery>, mut v: ui.View<island.Msg>, opacity: f32, wing_w: f32, reduce_motion: bool, finish_tool: str, accent: ui.Color) {
     if approval is .None && !finish_tool.is_empty() {
         let cells = island.musicview.wing_cells(wing_w)
         v.text("finish-right", ui.tokens.fit("finished", cells, .Left), v.style(ui.Style {
@@ -221,13 +225,13 @@ fn draw_right_wing(music: island.music.NowPlaying, timer: island.timer.Timer, ap
     if kind == "timer" {
         let cells = island.musicview.wing_cells(wing_w)
         v.text("timer-pill", ui.tokens.fit(island.timer.format_mmss(timer.remaining_ms), cells, .Right), v.style(ui.Style {
-            color: .Some(island.theme.timer())
+            color: .Some(island.timerview.ink(timer))
             font: ui.Font.sized(12.0, ui.FACE_TABULAR_MONO)
             opacity
         }))
         return
     }
-    island.musicview.bars(mut v, kind == "playing" && !reduce_motion, std.perf.now_ns(), opacity)
+    island.musicview.bars(mut v, kind == "playing" && !reduce_motion, std.perf.now_ns(), opacity, accent)
 }
 
 fn wing_cells(wing_w: f32) -> u64 {
@@ -269,8 +273,16 @@ pub fn draw_art(mut v: ui.View<island.Msg>, key: str, size: f32, radius: f32, ar
     }
 }
 
+/// Cover art that settles back a little while the song is paused.
+pub fn draw_live_art(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, key: str, size: f32, radius: f32, art: ui.ImageId, opacity: f32) {
+    let live = v.spring("$key-live", if music.status is .Playing { 1.0 } else { 0.0 }, motion.SETTLE)
+    v.col("$key-stand", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: v.style(ui.Style { scale: 0.88 + 0.12 * live, opacity: 0.6 + 0.4 * live }) }) { mut v =>
+        island.musicview.draw_art(mut v, key, size, radius, art, opacity)
+    }
+}
+
 /// Thin seek bar with elapsed and remaining time. Press or drag to seek.
-pub fn draw_progress(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, opacity: f32, track_w: f32) {
+pub fn draw_progress(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, opacity: f32, track_w: f32, accent: ui.Color) {
     let frac = island.music.progress_frac(music)
     let knob: f32 = 10.0
     let knob_x = (track_w - knob) * frac
@@ -278,7 +290,7 @@ pub fn draw_progress(music: island.music.NowPlaying, mut v: ui.View<island.Msg>,
         v.stack("progress", ui.Box { w: .Fixed { pt: track_w }, h: .Fixed { pt: 14.0 }, align: .Center, justify: .Center }) { mut v =>
             v.row("progress-line", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
                 if knob_x > 0.0 {
-                    v.rect("progress-fill", ui.Box { w: .Fixed { pt: knob_x }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(island.theme.music()), radius: 2.0, opacity }) })
+                    v.rect("progress-fill", ui.Box { w: .Fixed { pt: knob_x }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(accent), radius: 2.0, opacity }) })
                 }
                 if music.duration_ms > 0 {
                     v.rect("progress-knob", ui.Box { w: .Fixed { pt: knob }, h: .Fixed { pt: knob }, style: v.style(ui.Style { bg: .Some(island.theme.ink()), radius: knob * 0.5, opacity }) })
@@ -307,69 +319,64 @@ pub fn draw_progress(music: island.music.NowPlaying, mut v: ui.View<island.Msg>,
     }
 }
 
-fn bars(mut v: ui.View<island.Msg>, playing: bool, now_ns: u64, opacity: f32) {
+fn bars(mut v: ui.View<island.Msg>, playing: bool, now_ns: u64, opacity: f32, accent: ui.Color) {
     if !playing {
         v.col("eq-line", ui.Box {
             w: .Fixed { pt: 22.0 }
             h: .Fixed { pt: 2.5 }
             style: v.style(ui.Style {
-                bg: .Some(island.theme.music())
+                bg: .Some(accent)
                 radius: 1.25
                 opacity
             })
         }) { mut _v => }
         return
     }
-    v.row("eq", ui.Box { gap: 2.0, align: .Center, h: .Fixed { pt: 16.0 } }) { mut v =>
-        island.musicview.bar(mut v, "eq0", island.musicview.bar_height(0, now_ns, true), opacity)
-        island.musicview.bar(mut v, "eq1", island.musicview.bar_height(1, now_ns, true), opacity)
-        island.musicview.bar(mut v, "eq2", island.musicview.bar_height(2, now_ns, true), opacity)
-        island.musicview.bar(mut v, "eq3", island.musicview.bar_height(3, now_ns, true), opacity)
+    v.row("eq", ui.Box { w: .Hug, gap: 2.0, align: .Center, h: .Fixed { pt: 16.0 } }) { mut v =>
+        island.musicview.bar(mut v, "eq0", island.musicview.bar_height(0, now_ns, true), opacity, accent)
+        island.musicview.bar(mut v, "eq1", island.musicview.bar_height(1, now_ns, true), opacity, accent)
+        island.musicview.bar(mut v, "eq2", island.musicview.bar_height(2, now_ns, true), opacity, accent)
+        island.musicview.bar(mut v, "eq3", island.musicview.bar_height(3, now_ns, true), opacity, accent)
     }
 }
 
-fn bar(mut v: ui.View<island.Msg>, key: str, h: f32, opacity: f32) {
+fn bar(mut v: ui.View<island.Msg>, key: str, h: f32, opacity: f32, accent: ui.Color) {
     v.col(key, ui.Box {
         w: .Fixed { pt: 3.0 }
         h: .Fixed { pt: h }
         style: v.style(ui.Style {
-            bg: .Some(island.theme.music())
+            bg: .Some(accent)
             radius: 1.5
             opacity
         })
     }) { mut _v => }
 }
 
-pub fn draw_controls(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, opacity: f32) {
+pub fn draw_controls(music: island.music.NowPlaying, mut v: ui.View<island.Msg>, opacity: f32, accent: ui.Color) {
     v.row("music-controls", ui.Box { w: .Hug, gap: 12.0, align: .Center, justify: .Center }) { mut v =>
-        island.musicview.icon_btn(mut v, "prev", "Previous", "prev", .Prev, opacity)
+        island.musicview.icon_btn(mut v, "shuffle", if music.shuffle { "Turn shuffle off" } else { "Turn shuffle on" }, "shuffle", .Shuffle, opacity, if music.shuffle { accent } else { island.theme.mute() })
+        island.musicview.icon_btn(mut v, "prev", "Previous", "prev", .Prev, opacity, island.theme.ink())
         let play_label = if music.status is .Playing { "Pause" } else { "Play" }
-        let play_symbol = if music.status is .Playing { "pause" } else { "play" }
-        island.musicview.icon_btn(mut v, "play", play_label, play_symbol, .PlayPause, opacity)
-        island.musicview.icon_btn(mut v, "next", "Next", "next", .Next, opacity)
+        island.musicview.play_btn(mut v, "play", play_label, music.status is .Playing, 36.0, island.theme.ink(), island.theme.island(), .PlayPause, opacity)
+        island.musicview.icon_btn(mut v, "next", "Next", "next", .Next, opacity, island.theme.ink())
+        island.musicview.icon_btn(mut v, "heart", if music.favorite { "Remove from favourites" } else { "Add to favourites" }, "heart", .Favorite, opacity, if music.favorite { accent } else { island.theme.mute() })
     }
 }
 
-fn icon_btn(mut v: ui.View<island.Msg>, key: str, label: str, symbol: str, msg: island.Msg, opacity: f32) {
-    let primary = key == "play"
-    let ink = if primary { island.theme.island() } else { island.theme.ink() }
-    let fill = if primary { island.theme.ink() } else { ui.Color.clear() }
-    v.stack(key, ui.Box {
-        w: .Fixed { pt: 36.0 }
-        h: .Fixed { pt: 36.0 }
-        align: .Center
-        justify: .Center
-    }) { mut v =>
-        v.col("$key-bg", ui.Box {
-            w: .Fixed { pt: 36.0 }
-            h: .Fixed { pt: 36.0 }
-            style: v.style(ui.Style {
-                bg: .Some(fill)
-                radius: 18.0
-                opacity
-            })
-        }) { mut _v => }
-        island.icons.draw_box(mut v, "$key-icon", symbol, 36.0, 19.0, ink.with_alpha(opacity))
+/// Round button whose mark morphs between play and pause.
+pub fn play_btn(mut v: ui.View<island.Msg>, key: str, label: str, playing: bool, size: f32, fill: ui.Color, ink: ui.Color, msg: island.Msg, opacity: f32) {
+    let morph = v.spring("$key-morph", if playing { 1.0 } else { 0.0 }, motion.SNAP)
+    v.stack(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
+        v.rect("$key-bg", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(fill), radius: size * 0.5, opacity }) })
+        island.icons.draw_play_pause(mut v, "$key-icon", size, size * 0.48, morph, ink.with_alpha(opacity))
+        island.chrome.hit(mut v, "$key-hit", label, .Fill, .Fill, size * 0.5, msg, opacity)
+    }
+}
+
+fn icon_btn(mut v: ui.View<island.Msg>, key: str, label: str, symbol: str, msg: island.Msg, opacity: f32, ink: ui.Color) {
+    let glyph = if symbol == "shuffle" || symbol == "heart" { 16.0 } else { 19.0 }
+    v.stack(key, ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 36.0 } }) { mut v =>
+        island.icons.draw_box(mut v, "$key-icon", symbol, 36.0, glyph, ink.with_alpha(opacity))
         island.chrome.hit(mut v, "$key-hit", label, .Fixed { pt: 36.0 }, .Fixed { pt: 36.0 }, 18.0, msg, opacity)
     }
 }

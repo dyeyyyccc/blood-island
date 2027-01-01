@@ -29,6 +29,9 @@ priv fn paint(mut c: ui.canvas.Ctx, kind: str, canvas: f32, glyph: f32, ink: ui.
     else if kind == "home" { island.icons.home(mut c, s, ox, oy, ink) }
     else if kind == "bell" { island.icons.bell(mut c, s, ox, oy, ink) }
     else if kind == "power" { island.icons.power(mut c, s, ox, oy, ink) }
+    else if kind == "shuffle" { island.icons.shuffle(mut c, s, ox, oy, ink) }
+    else if kind == "heart" { island.icons.heart(mut c, s, ox, oy, ink) }
+    else if kind == "cup" { island.icons.cup(mut c, s, ox, oy, ink) }
     else if kind == "reset" { island.icons.reset(mut c, s, ox, oy, ink) }
 }
 
@@ -130,6 +133,62 @@ priv fn play(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
 priv fn pause(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
     island.icons.bar(mut c, ox + 5.2 * s, oy + 4.0 * s, 2.0 * s, 8.0 * s, ink)
     island.icons.bar(mut c, ox + 8.8 * s, oy + 4.0 * s, 2.0 * s, 8.0 * s, ink)
+}
+
+/// Play triangle that opens into pause bars. `t` is 0 for play and 1 for pause.
+pub fn draw_play_pause(mut v: ui.View<island.Msg>, key: str, canvas: f32, glyph: f32, t: f32, ink: ui.Color) {
+    v.canvas(key, ui.Size.new(canvas, canvas), |mut c, _t| {
+        let s = glyph / 16.0
+        let o = (canvas - glyph) * 0.5
+        let m = island.layout.clamp01(t)
+        // At rest use the plain marks, which have no joins.
+        if m < 0.02 { island.icons.play(mut c, s, o, o, ink); return }
+        if m > 0.98 { island.icons.pause(mut c, s, o, o, ink); return }
+        // Both shapes are two four-sided halves, so the corners only have to travel.
+        island.icons.quad(mut c, o, s, m, [6.1, 3.6, 9.7, 5.8, 9.7, 10.2, 6.1, 12.4], [5.2, 4.0, 7.2, 4.0, 7.2, 12.0, 5.2, 12.0], ink)
+        island.icons.quad(mut c, o, s, m, [9.7, 5.8, 13.3, 8.0, 13.3, 8.0, 9.7, 10.2], [8.8, 4.0, 10.8, 4.0, 10.8, 12.0, 8.8, 12.0], ink)
+    })
+}
+
+priv fn between(a: [f32; 8], b: [f32; 8], i: u64, t: f32, o: f32, s: f32) -> f32 { o + (a[i] + (b[i] - a[i]) * t) * s }
+
+/// A point in the 16-unit icon box.
+priv fn pt(ox: f32, oy: f32, s: f32, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(ox + x * s, oy + y * s) }
+
+priv fn quad(mut c: ui.canvas.Ctx, o: f32, s: f32, t: f32, a: [f32; 8], b: [f32; 8], ink: ui.Color) {
+    let p0 = ui.canvas.Pt.new(island.icons.between(a, b, 0, t, o, s), island.icons.between(a, b, 1, t, o, s))
+    let p2 = ui.canvas.Pt.new(island.icons.between(a, b, 4, t, o, s), island.icons.between(a, b, 5, t, o, s))
+    c.tri_solid(p0, ui.canvas.Pt.new(island.icons.between(a, b, 2, t, o, s), island.icons.between(a, b, 3, t, o, s)), p2, ink, 0u32)
+    c.tri_solid(p0, p2, ui.canvas.Pt.new(island.icons.between(a, b, 6, t, o, s), island.icons.between(a, b, 7, t, o, s)), ink, 0u32)
+    // Cover the hairline where the two triangles meet.
+    c.line(p0, p2, ui.canvas.StrokeStyle { width: 0.6 * s, ink, caps: ui.CAP_ROUND })
+}
+
+priv fn shuffle(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.5 * s, ink, caps: ui.CAP_ROUND }
+    c.cubic_bezier(island.icons.pt(ox, oy, s, 2.2, 11.2), island.icons.pt(ox, oy, s, 7.6, 11.2), island.icons.pt(ox, oy, s, 7.0, 4.8), island.icons.pt(ox, oy, s, 13.0, 4.8), st)
+    c.cubic_bezier(island.icons.pt(ox, oy, s, 2.2, 4.8), island.icons.pt(ox, oy, s, 7.6, 4.8), island.icons.pt(ox, oy, s, 7.0, 11.2), island.icons.pt(ox, oy, s, 13.0, 11.2), st)
+    for y in [4.8f32, 11.2f32] {
+        c.line(island.icons.pt(ox, oy, s, 11.2, y - 2.0), island.icons.pt(ox, oy, s, 13.4, y), st)
+        c.line(island.icons.pt(ox, oy, s, 13.4, y), island.icons.pt(ox, oy, s, 11.2, y + 2.0), st)
+    }
+}
+
+priv fn heart(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    island.icons.dot(mut c, ox + 5.3 * s, oy + 6.2 * s, 3.1 * s, ink)
+    island.icons.dot(mut c, ox + 10.7 * s, oy + 6.2 * s, 3.1 * s, ink)
+    let tip = ui.canvas.Pt.new(ox + 8.0 * s, oy + 13.4 * s)
+    c.tri_solid(ui.canvas.Pt.new(ox + 2.8 * s, oy + 8.0 * s), ui.canvas.Pt.new(ox + 13.2 * s, oy + 8.0 * s), tip, ink, 0u32)
+    c.tri_solid(ui.canvas.Pt.new(ox + 2.8 * s, oy + 8.1 * s), ui.canvas.Pt.new(ox + 8.0 * s, oy + 5.4 * s), ui.canvas.Pt.new(ox + 13.2 * s, oy + 8.1 * s), ink, 0u32)
+}
+
+priv fn cup(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.5 * s, ink, caps: ui.CAP_ROUND }
+    c.line(island.icons.pt(ox, oy, s, 3.0, 6.0), island.icons.pt(ox, oy, s, 11.0, 6.0), st)
+    c.cubic_bezier(island.icons.pt(ox, oy, s, 3.0, 6.0), island.icons.pt(ox, oy, s, 3.0, 14.4), island.icons.pt(ox, oy, s, 11.0, 14.4), island.icons.pt(ox, oy, s, 11.0, 6.0), st)
+    c.arc(island.icons.pt(ox, oy, s, 11.2, 8.2), 1.9 * s, -1.4, 1.5, st)
+    c.line(island.icons.pt(ox, oy, s, 5.6, 2.2), island.icons.pt(ox, oy, s, 5.6, 3.8), st)
+    c.line(island.icons.pt(ox, oy, s, 8.4, 2.2), island.icons.pt(ox, oy, s, 8.4, 3.8), st)
 }
 
 priv fn prev(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {

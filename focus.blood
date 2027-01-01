@@ -1,0 +1,41 @@
+namespace island.focus
+
+/// Focus sessions finished on one local day.
+@derive(Copy, Eq)
+pub struct Log {
+    pub day: i64
+    pub sessions: u64
+    pub mins: u64
+}
+
+pub fn none() -> island.focus.Log { island.focus.Log { day: 0, sessions: 0, mins: 0 } }
+
+/// Count a finished session. A new day starts again from zero.
+pub fn add(log: island.focus.Log, day: i64, mins: u64) -> island.focus.Log {
+    let base = island.focus.on_day(log, day)
+    island.focus.Log { day, sessions: base.sessions + 1, mins: base.mins + mins }
+}
+
+pub fn on_day(log: island.focus.Log, day: i64) -> island.focus.Log {
+    if log.day == day { log } else { island.focus.Log { day, sessions: 0, mins: 0 } }
+}
+
+/// "2 today · 50 min", or nothing before the first session.
+pub fn label(log: island.focus.Log) -> str {
+    if log.sessions == 0 { return "" }
+    if log.mins < 60 { return "${log.sessions} today · ${log.mins} min" }
+    "${log.sessions} today · ${log.mins / 60}h ${log.mins % 60}m"
+}
+
+pub fn path(home: str) -> str { std.path.join(island.alerts.support_dir(home), "focus.log") }
+
+pub fn encode(log: island.focus.Log) -> str { "${log.day}\t${log.sessions}\t${log.mins}" }
+
+pub fn decode(text: str) -> island.focus.Log {
+    let parts = text.trim().split("\t")
+    if parts.len() != 3 { return island.focus.none() }
+    let day = std.num.parse_u64(parts[0]) catch { std.Malformed { .. } => return island.focus.none(), std.Overflow { .. } => return island.focus.none() }
+    let sessions = std.num.parse_u64(parts[1]) catch { std.Malformed { .. } => return island.focus.none(), std.Overflow { .. } => return island.focus.none() }
+    let mins = std.num.parse_u64(parts[2]) catch { std.Malformed { .. } => return island.focus.none(), std.Overflow { .. } => return island.focus.none() }
+    island.focus.Log { day: day.to_i64(), sessions, mins }
+}

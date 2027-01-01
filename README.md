@@ -59,6 +59,8 @@ The pictures below use invented sample data from `--demo-sample` and `--demo-ale
 
 ![Closed pill with sample music artwork and bars](screenshots/closed.png)
 
+![Sample song notice under the closed pill](screenshots/notice.png)
+
 ![Sample home page with music, date, battery, timer, and AI usage](screenshots/home.png)
 
 ![Sample music page with invented artwork and a long title](screenshots/music.png)
@@ -98,6 +100,12 @@ To open on a given page, add `--demo-tab` with `home`, `music`, `timer`, `usage`
 ./island --demo-sample --demo-tab usage
 ```
 
+To hold one closed-pill notice, use `--demo-peek` with `track`, `power`, or `focus`:
+
+```sh
+./island --demo-sample --demo-peek track
+```
+
 To run a short focus timer, for example 8 seconds:
 
 ```sh
@@ -126,19 +134,23 @@ Accessibility permission is not required to use the pill. Screen recording tools
 
 **Home** opens first. It shows the current track with its controls, today's date, the battery, the focus timer, and today's AI token total. Click the timer to start or pause it. Click the token total to open **Usage**.
 
-The battery reading comes from `pmset -g batt` every 30 seconds. When the battery is at 20% or lower and unplugged, the idle closed pill shows the charge in red. An alert, a timer, or music takes that space first. A Mac without a battery shows no battery card.
+The battery reading comes from `pmset -g batt` every five seconds. When the battery is at 20% or lower and unplugged, the idle closed pill shows the charge in red. An alert, a timer, or music takes that space first. A Mac without a battery shows no battery card.
+
+## Notices
+
+The closed pill drops down for about three seconds when a new song starts, the charger is connected or removed, or a timer ends. An open island or an alert cancels the notice.
 
 ## Focus timer
 
-The default is 25 minutes. Open the **Timer** tab for the draining ring, the **5**, **15**, **25**, and **50 min** presets, **Start** or **Pause**, and **Reset**. Once a session has started, **+5 min** replaces the presets. It stops adding time at 99 minutes. While the timer is running, paused, or finished, the collapsed pill shows the countdown. After a restart, a timer that was running comes back paused.
+The default is 25 minutes. Open the **Timer** tab for the draining ring, the **5**, **15**, **25**, and **50 min** presets, **Start** or **Pause**, and **Reset**. Once a session has started, **+5 min** replaces the presets. It stops adding time at 99 minutes. While the timer is running, paused, or finished, the collapsed pill shows the countdown. When a focus session ends, the page offers a 5 or 15 minute break. Breaks are green, and the timer goes back to your focus length afterwards. The page counts the sessions and minutes you finished today, kept in `~/Library/Application Support/Island/focus.log`. After a restart, a timer that was running comes back paused.
 
 ## Apple Music
 
-When Music is playing or paused and the timer is idle, the collapsed pill shows mini artwork and moving bars. The bars settle into a line on pause. The **Music** tab shows large artwork, title, artist, a seek bar, and previous, play/pause, and next. If Music's scripting interface returns artwork, Island uses it. Otherwise it draws a neutral placeholder. Click or drag the seek bar to move through the song. A track with no artist shows the title alone. If Music is closed or stopped, the page says so.
+When Music is playing or paused and the timer is idle, the collapsed pill shows mini artwork and moving bars. The bars settle into a line on pause. The **Music** tab shows large artwork, title, artist, a seek bar, shuffle, previous, play/pause, next, and favourite. The page and the closed bars take their colour from the artwork. If Music's scripting interface returns artwork, Island uses it. Otherwise it draws a neutral placeholder. Click or drag the seek bar to move through the song. A track with no artist shows the title alone. If Music is closed or stopped, the page says so.
 
 ## AI usage
 
-The **Usage** tab shows today's usage for installed tools only: Claude Code, Codex, Cursor, Gemini CLI, and OpenCode. Missing tools stay hidden. If none are installed, the page says so. Meters compare those tools with each other. They are not a quota. The large figure adds up the tools Island can read, and says so when an installed tool is not included.
+The **Usage** tab shows today's usage for installed tools only: Claude Code, Codex, Cursor, Gemini CLI, and OpenCode. Missing tools stay hidden. If none are installed, the page says so. Meters compare those tools with each other. They are not a quota. The chart shows the last seven days, with today on the right. Finished days are read once and their totals are kept in `~/Library/Application Support/Island/usage.week`. The large figure adds up the tools Island can read, and says so when an installed tool is not included.
 
 Island only reads local files those tools already wrote. It does not read login tokens, cookies, or the keychain, and it does not call private APIs.
 
@@ -187,7 +199,7 @@ When an alert arrives, the pill opens with the tool, the project folder, and wha
 
 ## Motion
 
-The pill uses Snappy motion: critically damped, about 0.3 seconds, with no overshoot. Contents stagger in, and tab changes slide. If macOS **Reduce Motion** is on, the shape snaps and the contents crossfade. Blood 0.0.26 does not report that preference on macOS, so Island reads `com.apple.universalaccess reduceMotion`.
+The pill uses Snappy motion: critically damped, about 0.3 seconds, with no overshoot. Cards arrive one after another, totals count up, and tab changes slide. If macOS **Reduce Motion** is on, the shape snaps and the contents crossfade. Blood 0.0.26 does not report that preference on macOS, so Island reads `com.apple.universalaccess reduceMotion`.
 
 ## Tests
 

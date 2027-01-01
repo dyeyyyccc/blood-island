@@ -13,9 +13,21 @@ pub fn island() -> ui.Color { ui.Color.srgb(0u8, 0u8, 0u8, 1.0) }
 /// Bento cards sit on the black island. Controls on a card use the lighter chip.
 pub fn card_bg() -> ui.Color { ui.Color.srgb(24u8, 24u8, 27u8, 1.0) }
 pub fn card(opacity: f32) -> ui.Style { ui.Style { bg: .Some(island.theme.card_bg()), radius: 16.0, clip_children: true, opacity } }
+/// A card lit from its top edge by the page's colour. `enter` runs 0..1 as the card arrives.
+pub fn lit_card(opacity: f32, accent: ui.Color, amount: f32, enter: f32) -> ui.Style {
+    let base = island.theme.card_bg()
+    ui.Style {
+        bg: .Some(base)
+        gradient: .Some(ui.Gradient { from: base.mix_srgb(accent, amount), to: base, vertical: true })
+        radius: 16.0
+        clip_children: true
+        opacity: opacity * enter
+        scale: 0.94 + 0.06 * enter
+    }
+}
 pub fn chip() -> ui.Color { ui.Color.srgb(44u8, 44u8, 48u8, 1.0) }
 pub fn chip_hover() -> ui.Color { ui.Color.srgb(62u8, 62u8, 67u8, 1.0) }
-pub fn track() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.18) }
+pub fn track() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.07) }
 
 pub const TITLE: f32 = 20.0
 pub const BODY: f32 = 14.0

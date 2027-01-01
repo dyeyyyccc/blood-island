@@ -28,10 +28,14 @@ pub fn subtitle(folder: str, input: bool) -> str {
 }
 
 /// Open alert. Takes the page until it is dismissed or the hold ends.
-pub fn draw_takeover(tool: str, folder: str, approval: bool, input: bool, mut v: ui.View<island.Msg>, opacity: f32) {
+pub fn draw_takeover(tool: str, folder: str, approval: bool, input: bool, mut v: ui.View<island.Msg>, opacity: f32, elapsed: f32) {
     let waiting = approval || input
-    v.col("alert-page", ui.Box { w: .Fill, h: .Fill, gap: 7.0, align: .Center, justify: .Center, style: v.style(island.theme.card(opacity)) }) { mut v =>
-        if waiting { island.alertview.draw_bang(mut v, opacity) } else { island.alertview.draw_tick(mut v, opacity) }
+    // The mark lands with a small overshoot, a beat after the card.
+    let pop = island.anim.pop(elapsed - 0.10)
+    v.col("alert-page", ui.Box { w: .Fill, h: .Fill, gap: 7.0, align: .Center, justify: .Center, style: v.style(island.theme.lit_card(opacity, island.alertview.accent(waiting), 0.22, island.anim.enter(elapsed, 0))) }) { mut v =>
+        v.col("alert-mark", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { scale: pop }) }) { mut v =>
+            if waiting { island.alertview.draw_bang(mut v, opacity) } else { island.alertview.draw_tick(mut v, opacity) }
+        }
         v.text("alert-title", island.alertview.headline(tool, approval, input), v.style(ui.Style {
             color: .Some(island.theme.ink())
             font: ui.Font.sized(20.0, ui.FACE_BOLD)
@@ -61,7 +65,7 @@ pub fn draw_takeover(tool: str, folder: str, approval: bool, input: bool, mut v:
 /// Kept so older call sites still compile. The open island uses `draw_takeover`.
 pub fn draw_banner(line: str, approval: bool, mut v: ui.View<island.Msg>, opacity: f32) {
     if line.is_empty() { return }
-    island.alertview.draw_takeover(line, "", approval, false, mut v, opacity)
+    island.alertview.draw_takeover(line, "", approval, false, mut v, opacity, island.anim.ENTER_SECS)
 }
 
 /// Hanging request: the drop out of the notch, and the card under it that says who is asking.

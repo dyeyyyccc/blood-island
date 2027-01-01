@@ -84,3 +84,22 @@ test "format rounds a leftover millisecond up to the next second" {
     assert island.timer.format_mmss(1001) == "00:02"
     assert island.timer.format_mmss(0) == "00:00"
 }
+
+test "a break returns to the focus length when it ends or is reset" {
+    let t = island.timer.with_duration(50 * 60)
+    t.start(0)
+    t.tick(50 * 60 * 1000)
+    t.start_break(300, 0)
+    assert t.on_break()
+    assert t.duration_ms == 300000
+    let .Some(saved) = island.timer.decode(island.timer.encode(t)) else { assert false; return }
+    assert saved.on_break()
+    t.tick(300000)
+    assert t.phase is .Done
+    t.start(300000)
+    assert !t.on_break()
+    assert t.remaining_ms == 50 * 60 * 1000
+    saved.reset()
+    assert !saved.on_break()
+    assert saved.duration_ms == 50 * 60 * 1000
+}

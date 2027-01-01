@@ -1,12 +1,12 @@
 namespace island.usageview
 
 /// Open AI usage page. Only installed tools, real counts, no invented quotas.
-pub fn draw(usage: Option<island.usage.Report>, note: str, mut v: ui.View<island.Msg>, opacity: f32) {
+pub fn draw(usage: Option<island.usage.Report>, week: Vec<island.week.Day>, today: Option<std.time.Date>, note: str, mut v: ui.View<island.Msg>, opacity: f32, elapsed: f32) {
     v.row("usage-page", ui.Box { w: .Fill, h: .Fill, gap: island.theme.GAP }) { mut v =>
         match usage {
             .Some(report) => if island.usageview.installed_count(report) > 0 {
-                island.usageview.draw_total(report, mut v, opacity)
-                island.usageview.draw_tools(report, mut v, opacity)
+                island.usageview.draw_total(report, week, today, mut v, opacity, elapsed)
+                island.usageview.draw_tools(report, mut v, opacity, elapsed)
             } else {
                 island.usageview.draw_note(island.usageview.empty_copy(), mut v, opacity)
             }
@@ -86,35 +86,72 @@ priv fn draw_note(text: str, mut v: ui.View<island.Msg>, opacity: f32) {
     }
 }
 
-priv fn draw_total(report: island.usage.Report, mut v: ui.View<island.Msg>, opacity: f32) {
+/// Heights 0..1 for the last seven days, today last. The tallest day fills the chart.
+pub fn week_levels(week: Vec<island.week.Day>, today: i64, now: u64) -> Vec<f32> {
+    let totals: Vec<u64> = []
+    let top: u64 = 1
+    for step in 0..island.week.PAST + 1 {
+        let day = today - (island.week.PAST - step).to_i64()
+        let n = if step == island.week.PAST { now } else { island.week.find(week, day) ?? 0 }
+        if n > top { top = n }
+        totals.push(n)
+    }
+    let out: Vec<f32> = []
+    for n in totals { out.push(n.to_f32() / top.to_f32()) }
+    out
+}
+
+priv const CHART_H: f32 = 38.0
+
+priv fn draw_week(levels: Vec<f32>, today: i64, mut v: ui.View<island.Msg>, opacity: f32, elapsed: f32) {
+    v.row("usage-week", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .End }) { mut v =>
+        let i: u64 = 0
+        for level in levels {
+            let now = i == island.week.PAST
+            let day = std.time.civil_from_days(today - (island.week.PAST - i).to_i64())
+            let tall = std.f32.max(3.0, island.usageview.CHART_H * level * island.anim.fill(elapsed - 0.03 * i.to_f32(), 1))
+            v.col_ix(i, ui.Box { w: .Fixed { pt: 14.0 }, gap: 3.0, align: .Center }) { mut v =>
+                v.rect("bar", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: tall }, style: v.style(ui.Style { bg: .Some(if now { island.theme.usage() } else { island.theme.usage().with_alpha(0.22) }), radius: 3.0, opacity }) })
+                v.text("letter", std.time.weekday_short(std.time.weekday(day))[0..1], v.style(ui.Style { color: .Some(if now { island.theme.ink() } else { island.theme.mute() }), font: ui.Font.sized(10.0, ui.FACE_MEDIUM), opacity }))
+            }
+            i += 1
+        }
+    }
+}
+
+priv fn draw_total(report: island.usage.Report, week: Vec<island.week.Day>, today: Option<std.time.Date>, mut v: ui.View<island.Msg>, opacity: f32, elapsed: f32) {
     let total = island.usageview.ready_sum(report)
     let caption = v.style(ui.Style { color: .Some(island.theme.mute()), font: island.theme.caption_font(), opacity })
-    v.col("usage-total", ui.Box { w: .Fixed { pt: island.layout.PAGE_H }, h: .Fill, pad: ui.Insets.xy(18.0, 16.0), justify: .SpaceBetween, style: v.style(island.theme.card(opacity)) }) { mut v =>
+    v.col("usage-total", ui.Box { w: .Fixed { pt: island.layout.PAGE_H }, h: .Fill, pad: ui.Insets.xy(18.0, 12.0), justify: .SpaceBetween, style: v.style(island.theme.lit_card(opacity, island.theme.usage(), 0.16, island.anim.enter(elapsed, 0))) }) { mut v =>
         v.text("usage-h", "AI usage today", v.style(ui.Style {
             color: .Some(island.theme.ink())
             font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
             opacity
         }))
         v.col("usage-figure", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-            v.text("usage-sum", island.usage.compact(total.0), v.style(ui.Style {
+            v.text("usage-sum", island.usage.compact((total.0.to_f64() * island.anim.fill(elapsed, 0).to_f64()).to_u64()), v.style(ui.Style {
                 color: .Some(island.theme.usage())
-                font: ui.Font.sized(38.0, ui.FACE_BOLD)
+                font: ui.Font.sized(32.0, ui.FACE_BOLD)
                 opacity
             }))
-            v.text("usage-unit", "tokens", caption)
+            v.text("usage-unit", island.usageview.coverage_label(total.1, island.usageview.installed_count(report)), caption)
         }
-        v.text("usage-from", island.usageview.coverage_label(total.1, island.usageview.installed_count(report)), caption)
+        if today is .Some(date) {
+            let day = std.time.days_from_civil(date)
+            island.usageview.draw_week(island.usageview.week_levels(week, day, total.0), day, mut v, opacity, elapsed)
+        }
     }
 }
 
-priv fn draw_tools(report: island.usage.Report, mut v: ui.View<island.Msg>, opacity: f32) {
+priv fn draw_tools(report: island.usage.Report, mut v: ui.View<island.Msg>, opacity: f32, elapsed: f32) {
+    let grow = island.anim.fill(elapsed, 2)
     let peak = island.usageview.peak(report)
-    v.col("usage-tools", ui.Box { w: .Fill, h: .Fill, gap: 8.0, justify: .Center, pad: ui.Insets.xy(18.0, 12.0), style: v.style(island.theme.card(opacity)) }) { mut v =>
-        island.usageview.row(mut v, "u-claude", report.claude, peak, opacity)
-        island.usageview.row(mut v, "u-codex", report.codex, peak, opacity)
-        island.usageview.row(mut v, "u-cursor", report.cursor, peak, opacity)
-        island.usageview.row(mut v, "u-gemini", report.gemini, peak, opacity)
-        island.usageview.row(mut v, "u-opencode", report.opencode, peak, opacity)
+    v.col("usage-tools", ui.Box { w: .Fill, h: .Fill, gap: 8.0, justify: .Center, pad: ui.Insets.xy(18.0, 12.0), style: v.style(island.theme.lit_card(opacity, island.theme.usage(), 0.08, island.anim.enter(elapsed, 1))) }) { mut v =>
+        island.usageview.row(mut v, "u-claude", report.claude, peak, opacity, grow)
+        island.usageview.row(mut v, "u-codex", report.codex, peak, opacity, grow)
+        island.usageview.row(mut v, "u-cursor", report.cursor, peak, opacity, grow)
+        island.usageview.row(mut v, "u-gemini", report.gemini, peak, opacity, grow)
+        island.usageview.row(mut v, "u-opencode", report.opencode, peak, opacity, grow)
     }
 }
 
@@ -126,7 +163,7 @@ priv fn ready_total(r: island.usage.Reading, current: u64) -> u64 {
     }
 }
 
-priv fn row(mut v: ui.View<island.Msg>, key: str, r: island.usage.Reading, peak: u64, opacity: f32) {
+priv fn row(mut v: ui.View<island.Msg>, key: str, r: island.usage.Reading, peak: u64, opacity: f32, grow: f32) {
     if !island.usageview.shown(r) { return }
     let ready = r.status is .Ready
     v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 10.0, align: .Center }) { mut v =>
@@ -148,7 +185,7 @@ priv fn row(mut v: ui.View<island.Msg>, key: str, r: island.usage.Reading, peak:
             font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
             opacity
         }))
-        if ready { island.usageview.meter(mut v, key, island.usageview.meter_frac(r, peak), opacity) } else { v.space() }
+        if ready { island.usageview.meter(mut v, key, island.usageview.meter_frac(r, peak) * grow, opacity) } else { v.space() }
         v.row("$key-end", ui.Box { w: if ready { .Fixed { pt: 52.0 } } else { .Hug }, justify: .End }) { mut v =>
             v.text("$key-val", if ready { island.usage.compact(r.counts.total) } else { island.usageview.value_label(r) }, v.style(ui.Style {
                 color: .Some(if ready && r.counts.total > 0 { island.theme.ink() } else { island.theme.mute() })

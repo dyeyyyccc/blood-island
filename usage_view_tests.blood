@@ -128,3 +128,12 @@ test "the total sums ready tools and says how many it covers" {
     assert island.usage.compact(1200000) == "1.2M"
     assert island.usage.compact(4000000000) == "4.0B"
 }
+
+test "the week chart ends today and scales to the busiest day" {
+    let week: Vec<island.week.Day> = [island.week.Day { day: 99, total: 50 }]
+    let levels = island.usageview.week_levels(week, 100, 100)
+    assert levels.len() == 7
+    assert levels[6] == 1.0
+    assert levels[5] == 0.5
+    assert levels[0] == 0.0
+}

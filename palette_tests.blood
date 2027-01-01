@@ -1,0 +1,32 @@
+namespace island.palette
+
+fn fill(n: u64, r: u8, g: u8, b: u8) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in 0..n {
+        out.push(r)
+        out.push(g)
+        out.push(b)
+        out.push(255u8)
+    }
+    out
+}
+
+test "accent takes the strongest hue and ignores grey" {
+    let px = fill(12, 90u8, 90u8, 90u8)
+    for byte in fill(4, 200u8, 30u8, 20u8) { px.push(byte) }
+    let .Some(red) = island.palette.accent(px.view_of(), 4, 4) else { assert false; return }
+    assert red.r > red.g
+    assert red.r > red.b
+    assert island.palette.accent(fill(16, 90u8, 90u8, 90u8).view_of(), 4, 4) is .None
+}
+
+test "a dark blue cover is lifted until it reads on black" {
+    let .Some(blue) = island.palette.accent(fill(16, 5u8, 10u8, 70u8).view_of(), 4, 4) else { assert false; return }
+    assert blue.b > blue.r
+    assert blue.g > 0.1
+}
+
+test "short or empty artwork gives no accent" {
+    assert island.palette.accent(fill(3, 200u8, 0u8, 0u8).view_of(), 4, 4) is .None
+    assert island.palette.accent(fill(0, 0u8, 0u8, 0u8).view_of(), 0, 0) is .None
+}

@@ -1,0 +1,60 @@
+namespace island.peek
+
+/// A short notice that drops out of the closed pill, then slips back.
+pub struct Peek {
+    pub symbol: str
+    pub title: str
+    pub detail: str
+    pub accent: ui.Color
+    pub until_ms: u64
+    pub grow: island.anim.Spring
+}
+
+/// Height the closed pill gains for the notice row.
+pub const ROW_H: f32 = 32.0
+pub const EXTRA_W: f32 = 28.0
+pub const HOLD_MS: u64 = 3200
+
+pub fn off() -> island.peek.Peek {
+    island.peek.Peek { symbol: "", title: "", detail: "", accent: island.theme.ink(), until_ms: 0, grow: island.anim.spring(0.0) }
+}
+
+pub fn Peek.show(mut p: island.peek.Peek, symbol: str, title: str, detail: str, accent: ui.Color, now_ms: u64) {
+    p.symbol = symbol.clone()
+    p.title = title.clone()
+    p.detail = detail.clone()
+    p.accent = accent
+    p.until_ms = now_ms + island.peek.HOLD_MS
+}
+
+/// `allowed` is false while the island is open or an alert hangs. The notice is dropped then, not queued.
+pub fn Peek.step(mut p: island.peek.Peek, dt: f32, now_ms: u64, allowed: bool, reduce_motion: bool) {
+    if !allowed || now_ms >= p.until_ms { p.until_ms = 0 }
+    p.grow.set_target(if p.until_ms > 0 { 1.0 } else { 0.0 })
+    if reduce_motion {
+        p.grow.snap(p.grow.target)
+        return
+    }
+    if p.until_ms > 0 { p.grow.step(dt, 0.42, 0.22) } else { p.grow.step(dt, 0.26, 0.0) }
+}
+
+/// Live growth. The spring overshoots a little on the way out, never below zero.
+pub fn Peek.level(p: island.peek.Peek) -> f32 {
+    if p.grow.value < 0.0 { 0.0 } else { p.grow.value }
+}
+
+pub fn draw(p: island.peek.Peek, battery: Option<island.battery.Battery>, mut v: ui.View<island.Msg>, opacity: f32) {
+    let shown = opacity * island.layout.clamp01((p.level() - 0.35) / 0.65)
+    if shown <= 0.0 { return }
+    v.row("peek", ui.Box { w: .Fill, h: .Fixed { pt: island.peek.ROW_H }, gap: 8.0, align: .Center, justify: .Center, style: v.style(ui.Style { opacity: shown, scale: 0.92 + 0.08 * island.layout.clamp01(p.level()) }) }) { mut v =>
+        if p.symbol == "battery" && battery is .Some(b) {
+            island.icons.draw_battery(mut v, "peek-battery", b, 22.0, 1.0)
+        } else if !p.symbol.is_empty() {
+            island.icons.draw(mut v, "peek-icon", p.symbol, 15.0, p.accent)
+        }
+        v.text("peek-title", ui.tokens.fit(p.title, 28, .Right), v.style(ui.Style { color: .Some(island.theme.ink()), font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD) }))
+        if !p.detail.is_empty() {
+            v.text("peek-detail", ui.tokens.fit(p.detail, 16, .Right), v.style(ui.Style { color: .Some(p.accent), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) }))
+        }
+    }
+}
