@@ -14,6 +14,8 @@ pub fn music() -> island.music.NowPlaying {
         position_ms: 78000
         duration_ms: 214000
         artwork_path: ""
+        shuffle: false
+        favorite: true
     }
 }
 
@@ -29,6 +31,17 @@ pub fn usage() -> island.usage.Report {
 
 pub fn battery() -> island.battery.Battery {
     island.battery.Battery { pct: 82, plugged: true, detail: "45 min to full" }
+}
+
+/// Six invented days before `today`.
+pub fn week(today: i64) -> Vec<island.week.Day> {
+    let out: Vec<island.week.Day> = []
+    let back: i64 = 6
+    for total in [9400u64, 15200u64, 6100u64, 18800u64, 27500u64, 12700u64] {
+        out.push(island.week.Day { day: today - back, total })
+        back -= 1
+    }
+    out
 }
 
 pub fn alert(kind: str) -> island.alerts.Event {

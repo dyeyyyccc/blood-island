@@ -32,9 +32,19 @@ pub fn tab_weight(highlight: f32, index: f32) -> f32 {
     if dist >= 1.0 { 0.0 } else { 1.0 - dist }
 }
 
-pub fn draw_tabs(mut v: ui.View<island.Msg>, highlight: f32, opacity: f32) {
+/// Left edge and width of the plate. It stretches while it slides, and stays inside the strip.
+pub fn plate(highlight: f32, speed: f32) -> (f32, f32) {
+    let fast = island.layout.clamp01((if speed < 0.0 { -speed } else { speed }) / 14.0)
+    let x = island.chrome.highlight_x(highlight) - 7.0 * fast
+    let left = if x < 0.0 { 0.0 } else { x }
+    let right = std.f32.min(island.chrome.highlight_x(highlight) + island.chrome.TAB_CHIP_W + 7.0 * fast, island.chrome.strip_w())
+    (left, right - left)
+}
+
+pub fn draw_tabs(mut v: ui.View<island.Msg>, highlight: f32, speed: f32, opacity: f32) {
     let live = island.chrome.highlight_index(highlight)
-    let x = island.chrome.highlight_x(live)
+    let plate = island.chrome.plate(live, speed)
+    let x = plate.0
     let strip = island.chrome.strip_w()
     let fade = island.layout.clamp01(opacity)
     let tint = island.chrome.highlight_tint(live)
@@ -49,10 +59,10 @@ pub fn draw_tabs(mut v: ui.View<island.Msg>, highlight: f32, opacity: f32) {
                 v.spacer("tab-hl-left", .Fixed { pt: x }, .Fill)
             }
             v.rect("tab-highlight", ui.Box {
-                w: .Fixed { pt: island.chrome.TAB_CHIP_W }
+                w: .Fixed { pt: plate.1 }
                 h: .Fixed { pt: island.theme.TAB }
                 style: v.style(ui.Style {
-                    bg: .Some(tint.with_alpha(0.22 * fade))
+                    bg: .Some(tint.with_alpha(0.10 * fade))
                     radius: 10.0
                 })
             })
@@ -86,7 +96,8 @@ pub fn hit(mut v: ui.View<island.Msg>, key: str, label: str, w: ui.Sizing, h: ui
     v.button_box(key, label, w, h, v.style(ui.Style {
         color: .Some(ui.Color.clear())
         bg: .Some(ui.Color.clear())
-        hover_bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.10))
+        hover_bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.04))
+        pressed_bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.10))
         radius
         font: ui.Font.sized(1.0, ui.FACE_SEMIBOLD)
         opacity

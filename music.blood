@@ -19,6 +19,8 @@ pub struct NowPlaying {
     pub position_ms: u64
     pub duration_ms: u64
     pub artwork_path: str
+    pub shuffle: bool
+    pub favorite: bool
 }
 
 pub fn idle(status: island.music.Status, detail: str) -> island.music.NowPlaying {
@@ -30,6 +32,8 @@ pub fn idle(status: island.music.Status, detail: str) -> island.music.NowPlaying
         position_ms: 0
         duration_ms: 0
         artwork_path: ""
+        shuffle: false
+        favorite: false
     }
 }
 
@@ -42,6 +46,8 @@ pub fn track(status: island.music.Status, title: str, artist: str) -> island.mus
         position_ms: 0
         duration_ms: 0
         artwork_path: ""
+        shuffle: false
+        favorite: false
     }
 }
 
@@ -151,14 +157,20 @@ fn encode_track(state: str, m: island.music.NowPlaying) -> str {
     out.push(island.music.clean_field(m.title))
     out.push("\t")
     out.push(island.music.clean_field(m.artist))
-    if m.position_ms == 0 && m.duration_ms == 0 && m.artwork_path.is_empty() { return out }
+    let flags: str = ""
+    if m.shuffle { flags.push("s") }
+    if m.favorite { flags.push("f") }
+    if m.position_ms == 0 && m.duration_ms == 0 && m.artwork_path.is_empty() && flags.is_empty() { return out }
     out.push("\t")
     std.text.push_u64(mut out, m.position_ms)
     out.push("\t")
     std.text.push_u64(mut out, m.duration_ms)
-    if m.artwork_path.is_empty() { return out }
+    if m.artwork_path.is_empty() && flags.is_empty() { return out }
     out.push("\t")
     out.push(island.music.clean_path(m.artwork_path))
+    if flags.is_empty() { return out }
+    out.push("\t")
+    out.push(flags)
     out
 }
 
@@ -172,7 +184,8 @@ fn parse_ms(text: str) -> u64 {
 }
 
 /// Parse the scanner's line protocol. The live scanner never invents a track.
-/// Extra tab fields after artist are optional: position_ms, duration_ms, artwork path.
+/// Extra tab fields after artist are optional: position_ms, duration_ms, artwork path, and
+/// flags, where `s` is shuffle on and `f` is a favourite.
 pub fn parse_scan(text: str) -> island.music.NowPlaying {
     let line = island.music.one_line(text)
     if line.is_empty() { return island.music.idle(.Error, "empty Music reply") }
@@ -196,11 +209,14 @@ pub fn parse_scan(text: str) -> island.music.NowPlaying {
     let position_ms = if parts.len() >= 4 { island.music.parse_ms(parts[3]) } else { 0 }
     let duration_ms = if parts.len() >= 5 { island.music.parse_ms(parts[4]) } else { 0 }
     let artwork_path = if parts.len() >= 6 { island.music.clean_path(parts[5]) } else { "" }
+    let flags = if parts.len() >= 7 { parts[6] } else { "" }
     if state == "playing" || state == "fast forwarding" || state == "rewinding" {
         let playing = island.music.track(.Playing, title, artist)
         playing.position_ms = position_ms
         playing.duration_ms = duration_ms
         playing.artwork_path = artwork_path
+        playing.shuffle = flags.contains("s")
+        playing.favorite = flags.contains("f")
         return playing
     }
     if state == "paused" {
@@ -208,6 +224,8 @@ pub fn parse_scan(text: str) -> island.music.NowPlaying {
         paused.position_ms = position_ms
         paused.duration_ms = duration_ms
         paused.artwork_path = artwork_path
+        paused.shuffle = flags.contains("s")
+        paused.favorite = flags.contains("f")
         return paused
     }
     if state == "stopped" { return island.music.idle(.Stopped, "Nothing playing") }
@@ -320,6 +338,8 @@ pub fn with_artwork(m: island.music.NowPlaying, path: str) -> island.music.NowPl
         position_ms: m.position_ms
         duration_ms: m.duration_ms
         artwork_path: island.music.clean_path(path)
+        shuffle: m.shuffle
+        favorite: m.favorite
     }
 }
 
@@ -348,11 +368,19 @@ try
     try
       set durMs to ((duration of current track) * 1000) as integer as string
     end try
+    set flags to ""
+    try
+      if shuffle enabled then set flags to flags & "s"
+    end try
+    try
+      if favorited of current track then set flags to flags & "f"
+    end try
+    if flags is not "" then set flags to tab & tab & flags
     set trackName to my flatten(trackName)
     set trackArtist to my flatten(trackArtist)
-    if ps is "paused" then return "paused" & tab & trackName & tab & trackArtist & tab & posMs & tab & durMs
+    if ps is "paused" then return "paused" & tab & trackName & tab & trackArtist & tab & posMs & tab & durMs & flags
     if ps is "playing" or ps is "fast forwarding" or ps is "rewinding" then
-      return "playing" & tab & trackName & tab & trackArtist & tab & posMs & tab & durMs
+      return "playing" & tab & trackName & tab & trackArtist & tab & posMs & tab & durMs & flags
     end if
     return "error:unreadable player state"
   end tell
@@ -393,6 +421,8 @@ pub fn command_script(action: str) -> str {
     let body = match action {
         _ if action.starts_with("seek:") => "set player position to $seek"
         "playpause" => "playpause"
+        "shuffle" => "set shuffle enabled to not shuffle enabled"
+        "favorite" => "set favorited of current track to not favorited of current track"
         "next" => "next track"
         "previous" => "previous track"
         _ => "playpause"

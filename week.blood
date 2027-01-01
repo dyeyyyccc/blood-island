@@ -1,0 +1,57 @@
+namespace island.week
+
+/// Complete days before today that the chart shows.
+pub const PAST: u64 = 6
+
+/// One finished day's token total.
+@derive(Copy, Eq)
+pub struct Day {
+    pub day: i64
+    pub total: u64
+}
+
+pub fn path(home: str) -> str { std.path.join(island.alerts.support_dir(home), "usage.week") }
+
+pub fn encode(days: Vec<island.week.Day>) -> str {
+    let out: str = ""
+    for d in days { out.push("${d.day}\t${d.total}\n") }
+    out
+}
+
+pub fn decode(text: str) -> Vec<island.week.Day> {
+    let out: Vec<island.week.Day> = []
+    for line in text.lines() {
+        let parts = line.split("\t")
+        if parts.len() != 2 { continue }
+        let day = std.num.parse_u64(parts[0]) catch { std.Malformed { .. } => continue, std.Overflow { .. } => continue }
+        let total = std.num.parse_u64(parts[1]) catch { std.Malformed { .. } => continue, std.Overflow { .. } => continue }
+        out.push(island.week.Day { day: day.to_i64(), total })
+    }
+    out
+}
+
+pub fn find(days: Vec<island.week.Day>, day: i64) -> Option<u64> {
+    for d in days { if d.day == day { return .Some(d.total) } }
+    .None
+}
+
+/// True when every day before `today` that the chart needs is known.
+pub fn covers(days: Vec<island.week.Day>, today: i64) -> bool {
+    for back in 1..island.week.PAST + 1 { if island.week.find(days, today - back.to_i64()) is .None { return false } }
+    true
+}
+
+/// Fill the gaps before `today`. Known days are kept, so a new day costs one scan.
+pub fn refresh(known: Vec<island.week.Day>, roots: island.scan.Roots, today: std.time.Date, offset_s: i64) -> Vec<island.week.Day> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let now = std.time.days_from_civil(today)
+    let out: Vec<island.week.Day> = []
+    for step in 0..island.week.PAST {
+        let day = now - (island.week.PAST - step).to_i64()
+        let total = match island.week.find(known, day) {
+            .Some(n) => n
+            .None => island.usageview.ready_sum(island.scan.scan_usage(roots, std.time.civil_from_days(day), offset_s)).0
+        }
+        out.push(island.week.Day { day, total })
+    }
+    out
+}

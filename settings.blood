@@ -42,17 +42,17 @@ pub fn draw_menu(menu: island.settings.Menu, mut v: ui.View<island.Msg>, opacity
 }
 
 /// Settings take the page: three large targets instead of a crowded row.
-pub fn draw_page(muted: bool, mut v: ui.View<island.Msg>, opacity: f32) {
+pub fn draw_page(muted: bool, mut v: ui.View<island.Msg>, opacity: f32, elapsed: f32) {
     v.row("settings-page", ui.Box { w: .Fill, h: .Fill, gap: island.theme.GAP }) { mut v =>
-        island.settings.tile(mut v, "mute", island.settings.mute_action_label(muted), island.settings.mute_status_label(muted), "bell", if muted { island.theme.mute() } else { island.theme.done() }, .Mute, opacity)
-        island.settings.tile(mut v, "setup", "Set up…", "Music, AI tools, login", "gear", island.theme.usage(), .Setup, opacity)
-        island.settings.tile(mut v, "quit", island.settings.quit_action_label(), "Close Blood Island", "power", island.theme.needs_you(), .Quit, opacity)
+        island.settings.tile(mut v, "mute", island.settings.mute_action_label(muted), island.settings.mute_status_label(muted), "bell", if muted { island.theme.mute() } else { island.theme.done() }, .Mute, opacity, island.anim.enter(elapsed, 0))
+        island.settings.tile(mut v, "setup", "Set up…", "Music, AI tools, login", "gear", island.theme.usage(), .Setup, opacity, island.anim.enter(elapsed, 1))
+        island.settings.tile(mut v, "quit", island.settings.quit_action_label(), "Close Blood Island", "power", island.theme.needs_you(), .Quit, opacity, island.anim.enter(elapsed, 2))
     }
 }
 
-priv fn tile(mut v: ui.View<island.Msg>, key: str, label: str, detail: str, symbol: str, accent: ui.Color, msg: island.Msg, opacity: f32) {
+priv fn tile(mut v: ui.View<island.Msg>, key: str, label: str, detail: str, symbol: str, accent: ui.Color, msg: island.Msg, opacity: f32, enter: f32) {
     v.stack(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.col("$key-face", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .Center, style: v.style(island.theme.card(opacity)) }) { mut v =>
+        v.col("$key-face", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .Center, style: v.style(island.theme.lit_card(opacity, accent, 0.12, enter)) }) { mut v =>
             v.col("$key-plate", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 48.0 }, style: v.style(ui.Style { bg: .Some(accent.with_alpha(0.16)), radius: 24.0, opacity }) }) { mut v =>
                 island.icons.draw_box(mut v, "$key-icon", symbol, 48.0, 22.0, accent.with_alpha(opacity))
             }

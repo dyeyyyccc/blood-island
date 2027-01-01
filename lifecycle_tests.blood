@@ -8,6 +8,9 @@ test "idle tick polls alerts unless the pill is animating or the timer is runnin
     assert tick_interval_ms(s) == TIMER_TICK_MS
     s.timer.pause(2)
     assert tick_interval_ms(s) == ALERT_POLL_MS
+    s.timer.reset()
+    s.music = island.music.track(.Playing, "Song", "Artist")
+    assert tick_interval_ms(s) == BARS_TICK_MS
     s.want_open = true
     s.spring.set_target(1.0)
     assert tick_interval_ms(s) == ANIM_TICK_MS
@@ -376,4 +379,47 @@ test "a cleared request drops, and its card keeps its words while it fades" {
     s.reduce_motion = true
     step_drip(mut s, 0.016)
     assert !island.drip.visible(s.drip)
+}
+
+test "a finished focus session is counted once, and a break is not" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("island-focus")?
+        defer tmp.close_quiet()
+        let s = fresh_state(false, tmp.path(), tmp.path(), island.timer.fresh())
+        s.home = tmp.path()
+        std.sys.Fs.make_dir_all(island.alerts.support_dir(s.home))?
+        s.today = .Some(std.time.civil_from_days(20000))
+        finish_timer(mut s, 1000)
+        assert s.focus.sessions == 1
+        assert s.peek.title == "Focus session done"
+        assert island.focus.decode(std.sys.Fs.read_text(island.focus.path(s.home))?) == s.focus
+        s.timer.start_break(300, 1000)
+        finish_timer(mut s, 2000)
+        assert s.focus.sessions == 1
+        assert s.peek.title == "Break over"
+    }
+}
+
+test "a new song and the charger are announced, but not what was there at launch" {
+    let s = fresh_state(false, "/tmp/island-peek", "/tmp/island-peek-state", island.timer.fresh())
+    s.last_music_ms = 1
+    s.music = island.music.track(.Playing, "One", "A")
+    s.battery = .Some(island.battery.Battery { pct: 50, plugged: false, detail: "" })
+    note_changes(mut s)
+    assert s.peek.until_ms == 0
+    s.music = island.music.track(.Playing, "Two", "A")
+    note_changes(mut s)
+    assert s.peek.title == "Two"
+    s.battery = .Some(island.battery.Battery { pct: 50, plugged: true, detail: "" })
+    note_changes(mut s)
+    assert s.peek.title == "Charging"
+}
+
+test "a held notice keeps the window taller than the resting pill" {
+    let s = fresh_state(false, "/tmp/island-peek", "/tmp/island-peek-state", island.timer.fresh())
+    let rest = pill_h(s)
+    s.peek.show("timer", "Focus session done", "", island.theme.timer(), 1000)
+    for _ in 0..80 { s.peek.step(0.016, 1100, true, false) }
+    assert !animating(s)
+    assert pill_h(s) > rest + 30.0
 }

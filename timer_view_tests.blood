@@ -94,3 +94,36 @@ test "display seconds match format_mmss rounding" {
     assert island.timerview.display_secs(1499000) == 1499
     assert island.timer.format_mmss(1499001) == "25:00"
 }
+
+struct DoneProbe {
+    timer: island.timer.Timer
+    seen: Vec<island.Msg>
+}
+
+fn done_draw(s: DoneProbe, mut v: ui.View<island.Msg>) {
+    v.col("root", ui.Box { w: .Fixed { pt: island.layout.PAGE_W }, h: .Fixed { pt: island.layout.PAGE_H } }) { mut v =>
+        island.timerview.draw(s.timer, island.focus.none(), mut v, 1.0, true, 10.0)
+    }
+}
+
+fn done_on(mut s: DoneProbe, move msg: island.Msg, move cmds: ui.Cmds<island.Msg>) -> ui.Cmds<island.Msg> {
+    s.seen.push(msg)
+    cmds
+}
+
+test "a finished session offers a break where it is drawn" {
+    let t = island.timer.fresh()
+    t.start(0)
+    t.tick(25 * 60 * 1000)
+    let w = ui.Scene.open<island.Msg>(64, island.layout.PAGE_W, island.layout.PAGE_H)
+    let sh = ui.Window.headless(.Dark)
+    let app = DoneProbe { timer: t, seen: [] }
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, done_draw)
+    for x in [290.0f32, 480.0f32] {
+        w.input_with(mut app, .Down { x, y: 135.0 }, done_draw, done_on)
+        w.input_with(mut app, .Up { x, y: 135.0 }, done_draw, done_on)
+    }
+    assert app.seen.len() == 2
+    assert app.seen[0] is .Break(5)
+    assert app.seen[1] is .Break(15)
+}

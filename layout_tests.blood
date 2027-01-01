@@ -379,3 +379,17 @@ test "place_size keeps a fractional spring size on the top centre" {
     assert_top_centre(place, screen, 640.0)
     assert_work_overlap(place, screen)
 }
+
+test "the resting window is only the pill, so clicks below it reach the app" {
+    for screen in [plain_1280(), island.layout.fallback_screen()] {
+        let roomy = island.layout.place(screen, 0.0)
+        let tight = island.layout.without_drip(screen, roomy, true)
+        assert tight.window_h == roomy.pill_h
+        assert tight.origin_x == roomy.origin_x
+        assert tight.origin_y + tight.window_h == roomy.origin_y + roomy.window_h
+        // While it moves, the window is short but still one the host agrees to place.
+        let moving = island.layout.without_drip(screen, roomy, false)
+        assert moving.window_h < roomy.window_h
+        assert_work_overlap(moving, screen)
+    }
+}

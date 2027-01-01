@@ -42,18 +42,22 @@ test "home controls seek, play, start the timer, and open usage where they are d
             usage: .Some(island.demo.usage())
             battery: .Some(island.demo.battery())
             today: .Some(std.time.date(2026, 12, 31)?)
+            accent: island.theme.music()
+            elapsed: 10.0
         }
         seen: []
     }
     let _ = w.step_with(app, mut sh, ui.OutlineText {}, probe_draw)
-    let targets: Vec<(f32, f32)> = [(187.0, 95.0), (187.0, 146.0), (432.0, 161.0), (535.0, 161.0)]
+    let targets: Vec<(f32, f32)> = [(187.0, 95.0), (187.0, 146.0), (91.0, 146.0), (283.0, 146.0), (432.0, 161.0), (535.0, 161.0)]
     for at in targets {
         w.input_with(mut app, .Down { x: at.0, y: at.1 }, probe_draw, probe_on)
         w.input_with(mut app, .Up { x: at.0, y: at.1 }, probe_draw, probe_on)
     }
-    assert app.seen.len() == 4
+    assert app.seen.len() == 6
     assert app.seen[0] is .Seek(permille) && permille > 480 && permille < 520
     assert app.seen[1] is .PlayPause
-    assert app.seen[2] is .Start
-    assert app.seen[3] is .TabUsage
+    assert app.seen[2] is .Shuffle
+    assert app.seen[3] is .Favorite
+    assert app.seen[4] is .Start
+    assert app.seen[5] is .TabUsage
 }

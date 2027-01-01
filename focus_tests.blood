@@ -1,0 +1,17 @@
+namespace island.focus
+
+test "sessions add up within a day and restart the next day" {
+    let log = island.focus.add(island.focus.none(), 20000, 25)
+    log = island.focus.add(log, 20000, 50)
+    assert island.focus.label(log) == "2 today · 1h 15m"
+    log = island.focus.add(log, 20001, 25)
+    assert island.focus.label(log) == "1 today · 25 min"
+    assert island.focus.label(island.focus.on_day(log, 20002)).is_empty()
+}
+
+test "the focus log survives a restart and ignores damage" {
+    let log = island.focus.add(island.focus.none(), 20000, 25)
+    assert island.focus.decode(island.focus.encode(log)) == log
+    assert island.focus.decode("") == island.focus.none()
+    assert island.focus.decode("20000\tx\t25") == island.focus.none()
+}

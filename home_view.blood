@@ -11,27 +11,30 @@ pub struct Glance {
     pub usage: Option<island.usage.Report>
     pub battery: Option<island.battery.Battery>
     pub today: Option<std.time.Date>
+    pub accent: ui.Color
+    /// Seconds since the page appeared.
+    pub elapsed: f32
 }
 
 pub fn draw(g: island.homeview.Glance, mut v: ui.View<island.Msg>, opacity: f32) {
     v.row("home-page", ui.Box { w: .Fill, h: .Fill, gap: island.theme.GAP }) { mut v =>
         island.homeview.draw_now_playing(g, mut v, opacity)
         v.col("home-side", ui.Box { w: .Fixed { pt: island.homeview.SIDE_W }, h: .Fill, gap: 8.0 }) { mut v =>
-            if g.today is .Some(today) { island.homeview.draw_date(today, mut v, opacity) }
-            if g.battery is .Some(b) { island.homeview.draw_battery(b, mut v, opacity) }
+            if g.today is .Some(today) { island.homeview.draw_date(today, mut v, opacity, island.anim.enter(g.elapsed, 1)) }
+            if g.battery is .Some(b) { island.homeview.draw_battery(b, mut v, opacity, island.anim.enter(g.elapsed, 2)) }
             v.row("home-chips", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 8.0 }) { mut v =>
                 let running = g.timer.phase is .Running
                 island.homeview.chip(
                     mut v,
                     "chip-timer",
                     if running { "Pause timer" } else { "Start timer" },
-                    if running { "pause" } else { "timer" },
+                    if running { "pause" } else if g.timer.on_break() { "cup" } else { "timer" },
                     island.timer.format_mmss(g.timer.remaining_ms),
-                    island.theme.timer(),
+                    island.timerview.ink(g.timer),
                     if running { island.Msg.Pause } else { island.Msg.Start },
-                    opacity
+                    opacity * island.anim.enter(g.elapsed, 3)
                 )
-                island.homeview.chip(mut v, "chip-usage", "AI usage today", "spark", island.homeview.usage_label(g.usage), island.theme.usage(), .TabUsage, opacity)
+                island.homeview.chip(mut v, "chip-usage", "AI usage today", "spark", island.homeview.usage_label(g.usage), island.theme.usage(), .TabUsage, opacity * island.anim.enter(g.elapsed, 4))
             }
         }
     }
@@ -70,13 +73,13 @@ pub fn month_name(month: u64) -> str {
 }
 
 priv fn draw_now_playing(g: island.homeview.Glance, mut v: ui.View<island.Msg>, opacity: f32) {
-    v.col("home-music", ui.Box { w: .Fill, h: .Fill, gap: 10.0, justify: .Center, pad: ui.Insets.xy(16.0, 12.0), style: v.style(island.theme.card(opacity)) }) { mut v =>
+    v.col("home-music", ui.Box { w: .Fill, h: .Fill, gap: 10.0, justify: .Center, pad: ui.Insets.xy(16.0, 12.0), style: v.style(island.theme.lit_card(opacity, g.accent, if g.music.status is .Playing | .Paused { 0.30 } else { 0.10 }, island.anim.enter(g.elapsed, 0))) }) { mut v =>
         if !(g.music.status is .Playing | .Paused) {
             island.musicview.draw_empty(g.music, mut v, opacity)
             return
         }
         v.row("home-track", ui.Box { w: .Fill, gap: 14.0, align: .Center }) { mut v =>
-            island.musicview.draw_art(mut v, "home-art", island.homeview.ART, 12.0, g.art, opacity)
+            island.musicview.draw_live_art(g.music, mut v, "home-art", island.homeview.ART, 12.0, g.art, opacity)
             v.col("home-meta", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                 v.text("home-title", ui.tokens.fit(island.music.status_title(g.music), 28, .Right), v.style(ui.Style {
                     color: .Some(island.theme.ink())
@@ -91,15 +94,15 @@ priv fn draw_now_playing(g: island.homeview.Glance, mut v: ui.View<island.Msg>, 
             }
         }
         // Open page, minus the side column, its gap, and this card's padding.
-        island.musicview.draw_progress(g.music, mut v, opacity, island.layout.PAGE_W - island.homeview.SIDE_W - island.theme.GAP - 32.0)
+        island.musicview.draw_progress(g.music, mut v, opacity, island.layout.PAGE_W - island.homeview.SIDE_W - island.theme.GAP - 32.0, g.accent)
         v.row("home-transport", ui.Box { w: .Fill, justify: .Center }) { mut v =>
-            island.musicview.draw_controls(g.music, mut v, opacity)
+            island.musicview.draw_controls(g.music, mut v, opacity, g.accent)
         }
     }
 }
 
-priv fn draw_date(today: std.time.Date, mut v: ui.View<island.Msg>, opacity: f32) {
-    v.col("home-date", ui.Box { w: .Fill, h: .Fill, gap: 6.0, justify: .Center, pad: ui.Insets.xy(12.0, 8.0), style: v.style(island.theme.card(opacity)) }) { mut v =>
+priv fn draw_date(today: std.time.Date, mut v: ui.View<island.Msg>, opacity: f32, enter: f32) {
+    v.col("home-date", ui.Box { w: .Fill, h: .Fill, gap: 6.0, justify: .Center, pad: ui.Insets.xy(12.0, 8.0), style: v.style(island.theme.lit_card(opacity, island.theme.ink(), 0.05, enter)) }) { mut v =>
         v.row("date-head", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
             v.text("date-day", std.time.weekday_long(std.time.weekday(today)), v.style(ui.Style {
                 color: .Some(island.theme.ink())
@@ -145,8 +148,8 @@ priv fn draw_day(day: std.time.Date, on: bool, ix: u64, mut v: ui.View<island.Ms
     }
 }
 
-priv fn draw_battery(b: island.battery.Battery, mut v: ui.View<island.Msg>, opacity: f32) {
-    v.row("home-battery", ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: v.style(island.theme.card(opacity)) }) { mut v =>
+priv fn draw_battery(b: island.battery.Battery, mut v: ui.View<island.Msg>, opacity: f32, enter: f32) {
+    v.row("home-battery", ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: v.style(island.theme.lit_card(opacity, if b.plugged { island.theme.done() } else { island.theme.ink() }, if b.plugged { 0.10 } else { 0.05 }, enter)) }) { mut v =>
         island.icons.draw_battery(mut v, "battery-mark", b, 24.0, opacity)
         v.text("battery-pct", "${b.pct}%", v.style(ui.Style {
             color: .Some(island.theme.ink())

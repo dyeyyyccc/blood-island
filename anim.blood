@@ -141,6 +141,22 @@ pub fn stagger(elapsed: f32, index: u64, duration: f32) -> f32 {
     island.anim.snappy(elapsed - delay, duration)
 }
 
+/// Seconds of a page entrance after which every card has landed.
+pub const ENTER_SECS: f32 = 0.80
+priv const CARD_SECS: f32 = 0.36
+
+/// Progress of card `index` of a page that appeared `elapsed` seconds ago.
+pub fn enter(elapsed: f32, index: u64) -> f32 { island.anim.stagger(elapsed, index, island.anim.CARD_SECS) }
+
+/// Bars and totals fill more slowly than the card they sit on.
+pub fn fill(elapsed: f32, index: u64) -> f32 { island.anim.stagger(elapsed, index, 0.52) }
+
+/// Scale of a mark that pops in: 0.6, past 1, then rest.
+pub fn pop(elapsed: f32) -> f32 {
+    let t = island.layout.clamp01(elapsed / 0.45)
+    1.0 - 0.4 * island.anim.exp_neg(5.0 * t) * std.f32.cos(9.0 * t) * (1.0 - t)
+}
+
 /// Horizontal slide for a tab page. `progress` is 0..1, `dir` is +1 when the
 /// new page comes from the right. Returns the current x offset in points.
 pub fn tab_slide(progress: f32, dir: f32, distance: f32, outgoing: bool) -> f32 {

@@ -313,3 +313,17 @@ test "transport success acknowledgement permits the next track scan" {
     assert reply == "ok"
     assert island.music.parse_scan(reply).status is .Error
 }
+
+test "shuffle and favourite survive the scan with and without artwork" {
+    let bare = island.music.parse_scan("playing\tSong\tArtist\t1000\t2000\t\tsf")
+    assert bare.shuffle
+    assert bare.favorite
+    assert bare.artwork_path.is_empty()
+    let again = island.music.parse_scan(island.music.encode_scan(island.music.with_artwork(bare, "/tmp/a.bin")))
+    assert again.shuffle
+    assert again.favorite
+    assert again.artwork_path == "/tmp/a.bin"
+    let plain = island.music.parse_scan("playing\tSong\tArtist\t1000\t2000")
+    assert !plain.shuffle
+    assert !plain.favorite
+}

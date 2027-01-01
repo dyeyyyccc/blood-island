@@ -1,0 +1,17 @@
+namespace island.week
+
+test "the week file round trips and skips damaged lines" {
+    let days: Vec<island.week.Day> = [island.week.Day { day: 20000, total: 5 }, island.week.Day { day: 20001, total: 0 }]
+    let back = island.week.decode(island.week.encode(days))
+    assert back.len() == 2
+    assert back[1] == days[1]
+    assert island.week.decode("bad\n20000\t7\n20001\n").len() == 1
+}
+
+test "the chart waits until all six past days are known" {
+    let days: Vec<island.week.Day> = []
+    for i in 0..6 { days.push(island.week.Day { day: 20000 + i.to_i64(), total: i }) }
+    assert island.week.covers(days, 20006)
+    assert !island.week.covers(days, 20007)
+    assert island.week.find(days, 20003) == .Some(3)
+}

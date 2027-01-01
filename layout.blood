@@ -2,7 +2,7 @@ namespace island.layout
 
 /// Screen geometry in macOS bottom-left logical points, matching Blood's
 /// `DisplayMetrics` on macOS.
-@derive(Copy, Show)
+@derive(Copy, Eq, Show)
 pub struct Screen {
     pub frame_x: f32
     pub frame_y: f32
@@ -111,6 +111,17 @@ pub fn place_size(screen: island.layout.Screen, pill_w: f32, pill_h: f32) -> isl
         pill_h: live_h
     }
     island.layout.keep_visible_overlap(screen, placed)
+}
+
+/// Take the drip room off a window. The empty part of a window still swallows clicks, so it must
+/// not cover the app below. `tight` is the pill and nothing else. The host refuses to move a window
+/// that short, but a height change keeps the top edge, so only ask for it once the window is in place.
+pub fn without_drip(screen: island.layout.Screen, place: island.layout.Place, tight: bool) -> island.layout.Place {
+    let least = if tight { 0.0 } else { island.layout.menu_bar_h(screen) + island.layout.MIN_OVERLAP_H + island.layout.OVERLAP_SLACK_H }
+    let out = place
+    out.window_h = island.layout.ceil_pt(std.f32.max(place.pill_h, least))
+    out.origin_y = place.origin_y + place.window_h - out.window_h
+    if tight { out } else { island.layout.keep_visible_overlap(screen, out) }
 }
 
 /// Bottom corner radius. Top corners stay square so the island joins the notch

@@ -44,3 +44,11 @@ test "tab strip is wide enough for four chips and the sliding plate" {
     assert strip == 4.0 * island.chrome.TAB_CHIP_W + 3.0 * island.chrome.TAB_GAP
     assert island.chrome.highlight_x(3.0) + island.chrome.TAB_CHIP_W == strip
 }
+
+test "the plate stretches with speed but stays inside the strip" {
+    assert island.chrome.plate(1.0, 0.0).1 == island.chrome.TAB_CHIP_W
+    assert island.chrome.plate(1.5, 14.0).1 > island.chrome.TAB_CHIP_W
+    assert island.chrome.plate(0.0, 30.0).0 == 0.0
+    let last = island.chrome.plate(3.0, -30.0)
+    assert last.0 + last.1 <= island.chrome.strip_w()
+}

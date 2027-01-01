@@ -1,0 +1,27 @@
+namespace island.peek
+
+test "a notice drops out, holds, and slips back to nothing" {
+    let p = island.peek.off()
+    p.show("music", "Song", "Artist", island.theme.music(), 1000)
+    for _ in 0..60 { p.step(0.016, 1500, true, false) }
+    assert p.level() > 0.98
+    for _ in 0..120 { p.step(0.016, 1000 + island.peek.HOLD_MS, true, false) }
+    assert p.level() == 0.0
+    assert p.grow.settled()
+}
+
+test "an open island or an alert cancels the notice" {
+    let p = island.peek.off()
+    p.show("music", "Song", "", island.theme.music(), 1000)
+    p.step(0.016, 1010, true, false)
+    p.step(0.016, 1020, false, false)
+    assert p.until_ms == 0
+    assert p.grow.target == 0.0
+}
+
+test "Reduce Motion shows the notice without growing it" {
+    let p = island.peek.off()
+    p.show("music", "Song", "", island.theme.music(), 1000)
+    p.step(0.016, 1010, true, true)
+    assert p.level() == 1.0
+}

@@ -21,6 +21,8 @@ pub struct Timer {
     pub remaining_ms: u64
     pub anchor_ms: u64
     pub remaining_at_anchor_ms: u64
+    /// Set only on a break: the focus length to go back to afterwards.
+    pub focus_ms: u64
 }
 
 pub fn fresh() -> island.timer.Timer {
@@ -30,12 +32,14 @@ pub fn fresh() -> island.timer.Timer {
         remaining_ms: island.timer.DEFAULT_SECS * 1000
         anchor_ms: 0
         remaining_at_anchor_ms: island.timer.DEFAULT_SECS * 1000
+        focus_ms: 0
     }
 }
 
 pub fn Timer.start(mut t: island.timer.Timer, now_ms: u64) {
     if t.phase is .Running { return }
     if t.phase is .Done || t.remaining_ms == 0 {
+        t.leave_break()
         t.remaining_ms = t.duration_ms
     }
     t.phase = .Running
@@ -64,10 +68,27 @@ pub fn Timer.extend(mut t: island.timer.Timer, extra_ms: u64, now_ms: u64) {
 }
 
 pub fn Timer.reset(mut t: island.timer.Timer) {
+    t.leave_break()
     t.phase = .Idle
     t.remaining_ms = t.duration_ms
     t.anchor_ms = 0
     t.remaining_at_anchor_ms = t.duration_ms
+}
+
+pub fn Timer.on_break(t: island.timer.Timer) -> bool { t.focus_ms > 0 }
+
+/// Start a break. Starting or resetting after it goes back to the focus length.
+pub fn Timer.start_break(mut t: island.timer.Timer, secs: u64, now_ms: u64) {
+    let focus = if t.on_break() { t.focus_ms } else { t.duration_ms }
+    t = island.timer.with_duration(secs)
+    t.focus_ms = focus
+    t.start(now_ms)
+}
+
+priv fn Timer.leave_break(mut t: island.timer.Timer) {
+    if !t.on_break() { return }
+    t.duration_ms = t.focus_ms
+    t.focus_ms = 0
 }
 
 /// Recompute remaining time from the monotonic clock. Safe to call often.
@@ -148,6 +169,10 @@ pub fn encode(t: island.timer.Timer) -> str {
     std.text.push_u64(mut out, t.remaining_ms)
     out.push("\t")
     std.text.push_u64(mut out, t.duration_ms)
+    if t.on_break() {
+        out.push("\t")
+        std.text.push_u64(mut out, t.focus_ms)
+    }
     out
 }
 
@@ -172,6 +197,12 @@ pub fn decode(text: str) -> Option<island.timer.Timer> {
         "done" => island.timer.Phase.Done
         _ => return .None
     }
+    let focus_ms = if parts.len() < 4 { 0 } else {
+        std.num.parse_u64(parts[3]) catch {
+            std.Malformed { .. } => return .None
+            std.Overflow { .. } => return .None
+        }
+    }
     let left = if remaining > duration { duration } else { remaining }
     .Some(island.timer.Timer {
         phase
@@ -179,6 +210,7 @@ pub fn decode(text: str) -> Option<island.timer.Timer> {
         remaining_ms: left
         anchor_ms: 0
         remaining_at_anchor_ms: left
+        focus_ms
     })
 }
 
@@ -190,6 +222,7 @@ pub fn with_duration(secs: u64) -> island.timer.Timer {
         remaining_ms: ms
         anchor_ms: 0
         remaining_at_anchor_ms: ms
+        focus_ms: 0
     }
 }
 
