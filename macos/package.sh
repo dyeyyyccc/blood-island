@@ -12,6 +12,11 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 blood build --release -o "$app/Contents/MacOS/island"
 cp macos/Info.plist "$app/Contents/"
 cp macos/Island.icns macos/drip.bin "$app/Contents/Resources/"
+cp LICENSE "$app/Contents/Resources/"
+# The app contains the Blood runtime, whose licenses ask for these notices.
+blood_dir="${BLOOD_HOME:-$HOME/.blood}/default"
+cp "$blood_dir/LICENSE" "$app/Contents/Resources/Blood-LICENSE"
+cp "$blood_dir/THIRD-PARTY-NOTICES.md" "$blood_dir/UNICODE-LICENSE.txt" "$app/Contents/Resources/"
 identity=${SIGNING_IDENTITY:--}
 helper="$app/Contents/Helpers/Blood Island Setup.app"
 mkdir -p "$helper/Contents/MacOS" "$helper/Contents/Resources"
