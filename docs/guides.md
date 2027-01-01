@@ -1,0 +1,87 @@
+# Guides
+
+Short steps for one task each.
+
+- [Get alerts from Claude Code and Codex](#get-alerts-from-claude-code-and-codex)
+- [Mute or remove alerts](#mute-or-remove-alerts)
+- [Let Blood Island control Music](#let-blood-island-control-music)
+- [Quit the app](#quit-the-app)
+- [Build from source](#build-from-source)
+- [Make a disk image](#make-a-disk-image)
+
+## Get alerts from Claude Code and Codex
+
+Alerts are off until you turn them on.
+
+1. Hover the pill and open **Settings → Set up…**.
+2. Click **Continue**, then choose **Enable alerts** beside the tool.
+3. For Codex, review the hooks in the panel and trust only the ones you recognize. You can also run `/hooks` in Codex.
+4. Restart any Claude Code or Codex session that is already open.
+
+If you built from source, you can use the command line:
+
+```sh
+./island --alerts-setup        # shows the change, edits nothing
+./island --alerts-setup --yes  # applies it
+```
+
+This adds hooks to `~/.claude/settings.json` and `~/.codex/hooks.json`. Your other hooks stay in place. The old files are saved next to them with the ending `.island-backup`.
+
+## Mute or remove alerts
+
+To mute alerts, open **Settings** and choose **Mute alerts**.
+
+To remove the hooks from a source build:
+
+```sh
+./island --alerts-remove --yes
+```
+
+## Let Blood Island control Music
+
+If you chose **Don't Allow** the first time, open **System Settings → Privacy & Security → Automation** and turn on **Music** under Blood Island. macOS can ask again after an update.
+
+## Quit the app
+
+Hover the pill, open **Settings** and choose **Quit**. A right-click on the pill opens the same page. Command-Q does not work, because the island never takes keyboard focus.
+
+From Terminal:
+
+```sh
+pkill -x island
+```
+
+## Build from source
+
+You need Xcode Command Line Tools (`xcode-select --install`) and [Blood](https://blood-lang.org) 0.0.26.
+
+1. Install Blood:
+
+   ```sh
+   curl -fsSL https://blood-lang.org/install.sh -o /tmp/blood-install.sh
+   sh /tmp/blood-install.sh --version 0.0.26
+   export PATH="$HOME/.blood/bin:$PATH"
+   ```
+
+2. Get the code and run it:
+
+   ```sh
+   git clone https://github.com/dyeyyyccc/blood-island.git
+   cd blood-island
+   blood build
+   ./island
+   ```
+
+If it prints `Island is already running`, quit the installed app first.
+
+To see every page without your own data, add `--demo-sample`. The [reference](reference.md#command-line-flags) lists all flags.
+
+## Make a disk image
+
+You also need Swift 6.2 or later. The first build downloads SwiftTerm.
+
+```sh
+macos/package.sh "$PWD/Blood-Island-arm64.dmg"
+```
+
+The app is ad-hoc signed. To sign it for distribution, set `SIGNING_IDENTITY` to a Developer ID Application identity. Notarization is a separate step.
