@@ -10,7 +10,7 @@ AI accounts
 Use Sign in to follow the installed tool’s prompts in the setup panel or your browser. If a tool is missing, Install guide opens its instructions. Installed means the tool was found, not that its account was verified. Usage comes from local activity.
 
 Alerts
-Choose Enable alerts beside Claude Code or Codex. For Codex, review the Blood Island commands in the panel and trust only the hooks you recognize. Restart existing agent sessions. Use the island’s gear to mute or unmute alerts.
+Click Enable beside Claude Code or Codex. For Codex, review the Blood Island commands in the panel and trust only the hooks you recognize. Restart existing agent sessions. Use the island’s gear to mute or unmute alerts.
 
 Launch at login
 Switch this on or off in setup. Changes take effect at your next Mac login.

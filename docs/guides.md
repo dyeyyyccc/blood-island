@@ -14,8 +14,8 @@ Short steps for one task each.
 Alerts are off until you turn them on.
 
 1. Hover the pill and open **Settings → Set up…**.
-2. Click **Continue**, then choose **Enable alerts** beside the tool.
-3. For Codex, review the hooks in the panel and trust only the ones you recognize. You can also run `/hooks` in Codex.
+2. Click **Continue**, then click **Enable** beside Claude Code or Codex.
+3. For Codex, a panel opens. When Codex is ready, click **Open Hooks** and trust only the Blood Island commands. You can also run `/hooks` in Codex.
 4. Restart any Claude Code or Codex session that is already open.
 
 If you built from source, you can use the command line:
