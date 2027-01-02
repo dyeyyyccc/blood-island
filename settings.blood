@@ -41,22 +41,52 @@ pub fn draw_menu(menu: island.settings.Menu, mut v: ui.View<island.Msg>, opacity
     v.on_right_click(.Settings)
 }
 
-/// Settings take the page: three large targets instead of a crowded row.
-pub fn draw_page(muted: bool, mut v: ui.View<island.Msg>, opacity: f32, elapsed: f32) {
-    v.row("settings-page", ui.Box { w: .Fill, h: .Fill, gap: island.theme.GAP }) { mut v =>
-        island.settings.tile(mut v, "mute", island.settings.mute_action_label(muted), island.settings.mute_status_label(muted), "bell", if muted { island.theme.mute() } else { island.theme.done() }, .Mute, opacity, island.anim.enter(elapsed, 0))
-        island.settings.tile(mut v, "setup", "Set up…", "Music, AI tools, login", "gear", island.theme.usage(), .Setup, opacity, island.anim.enter(elapsed, 1))
-        island.settings.tile(mut v, "quit", island.settings.quit_action_label(), "Close Blood Island", "power", island.theme.needs_you(), .Quit, opacity, island.anim.enter(elapsed, 2))
+/// Keep awake on top, because it is the one switch people come here for more than once.
+pub fn draw_page(muted: bool, awake: island.awake.Awake, low_battery: bool, now_s: i64, mut v: ui.View<island.Msg>, opacity: f32, elapsed: f32) {
+    v.col("settings-page", ui.Box { w: .Fill, h: .Fill, gap: island.theme.GAP }) { mut v =>
+        island.settings.awake_card(awake, low_battery, now_s, mut v, opacity, island.anim.enter(elapsed, 0))
+        v.row("settings-tiles", ui.Box { w: .Fill, h: .Fill, gap: island.theme.GAP }) { mut v =>
+            island.settings.tile(mut v, "mute", island.settings.mute_action_label(muted), island.settings.mute_status_label(muted), "bell", if muted { island.theme.mute() } else { island.theme.done() }, .Mute, opacity, island.anim.enter(elapsed, 1))
+            island.settings.tile(mut v, "setup", "Set up…", "Music, AI tools, login", "gear", island.theme.usage(), .Setup, opacity, island.anim.enter(elapsed, 2))
+            island.settings.tile(mut v, "quit", island.settings.quit_action_label(), "Close Blood Island", "power", island.theme.needs_you(), .Quit, opacity, island.anim.enter(elapsed, 3))
+        }
+    }
+}
+
+priv fn awake_card(a: island.awake.Awake, low_battery: bool, now_s: i64, mut v: ui.View<island.Msg>, opacity: f32, enter: f32) {
+    let accent = if a.phase is .On { island.theme.done() } else { island.theme.timer() }
+    v.row("awake", ui.Box { w: .Fill, h: .Fixed { pt: 72.0 }, gap: 12.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: v.style(island.theme.lit_card(opacity, accent, if a.phase is .On { 0.28 } else { 0.12 }, enter)) }) { mut v =>
+        island.settings.plate(mut v, "awake", "laptop", accent, 40.0, opacity)
+        v.col("awake-words", ui.Box { w: .Fill, gap: 3.0, align: .Start }) { mut v =>
+            v.text("awake-title", island.awake.title(a), v.style(ui.Style { color: .Some(island.theme.ink()), font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), opacity }))
+            v.text("awake-detail", island.awake.detail(a, now_s, low_battery), v.style(ui.Style { color: .Some(island.theme.mute()), font: island.theme.caption_font(), opacity }))
+        }
+        if a.phase is .On {
+            v.row("awake-stop-box", ui.Box { w: .Fixed { pt: 76.0 }, h: .Hug }) { mut v =>
+                island.timerview.preset(mut v, "awake-stop", "Stop", .AwakeStop, false, opacity)
+            }
+        } else if a.phase is .Off && !low_battery {
+            v.row("awake-times", ui.Box { w: .Fixed { pt: 270.0 }, h: .Hug, gap: 6.0 }) { mut v =>
+                island.timerview.preset(mut v, "awake-1", "1 hour", .Awake(60), false, opacity)
+                island.timerview.preset(mut v, "awake-4", "4 hours", .Awake(240), false, opacity)
+                island.timerview.preset(mut v, "awake-8", "8 hours", .Awake(480), false, opacity)
+                island.timerview.preset(mut v, "awake-0", "No limit", .Awake(0), false, opacity)
+            }
+        }
+    }
+}
+
+priv fn plate(mut v: ui.View<island.Msg>, key: str, symbol: str, accent: ui.Color, size: f32, opacity: f32) {
+    v.col("$key-plate", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(accent.with_alpha(0.16)), radius: size * 0.5, opacity }) }) { mut v =>
+        island.icons.draw_box(mut v, "$key-icon", symbol, size, size * 0.48, accent.with_alpha(opacity))
     }
 }
 
 priv fn tile(mut v: ui.View<island.Msg>, key: str, label: str, detail: str, symbol: str, accent: ui.Color, msg: island.Msg, opacity: f32, enter: f32) {
     v.stack(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.col("$key-face", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .Center, style: v.style(island.theme.lit_card(opacity, accent, 0.12, enter)) }) { mut v =>
-            v.col("$key-plate", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 48.0 }, style: v.style(ui.Style { bg: .Some(accent.with_alpha(0.16)), radius: 24.0, opacity }) }) { mut v =>
-                island.icons.draw_box(mut v, "$key-icon", symbol, 48.0, 22.0, accent.with_alpha(opacity))
-            }
-            v.spacer("$key-gap", .Fill, .Fixed { pt: 6.0 })
+        v.col("$key-face", ui.Box { w: .Fill, h: .Fill, gap: 2.0, align: .Center, justify: .Center, style: v.style(island.theme.lit_card(opacity, accent, 0.12, enter)) }) { mut v =>
+            island.settings.plate(mut v, key, symbol, accent, 34.0, opacity)
+            v.spacer("$key-gap", .Fill, .Fixed { pt: 2.0 })
             v.text("$key-label", label, v.style(ui.Style {
                 color: .Some(island.theme.ink())
                 font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD)

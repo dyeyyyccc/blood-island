@@ -1,0 +1,68 @@
+namespace island.awake
+
+test "pmset output tells when closing the lid does not sleep" {
+    assert island.awake.parse("System-wide power settings:\n SleepDisabled\t\t1\nCurrently in use:\n standby 1")
+    assert !island.awake.parse("System-wide power settings:\n SleepDisabled\t\t0\nCurrently in use:\n standby 1")
+    assert !island.awake.parse("Currently in use:\n standby 1\n sleep 1")
+}
+
+test "the phase follows the real setting" {
+    let a = island.awake.begin(60, 1000)
+    assert a.until_s == 4600
+    let refused = a
+    refused.seen(false, false)
+    assert refused.phase is .Off
+    a.seen(true, false)
+    assert a.phase is .On && a.ours
+    a.phase = .Stopping
+    a.seen(true, false)
+    assert a.phase is .Stopping
+    a.seen(true, true)
+    assert a.phase is .On && !a.ours
+    let found = island.awake.off()
+    found.seen(true, false)
+    assert found.phase is .On && !found.ours
+}
+
+test "the card says what will happen" {
+    let a = island.awake.begin(240, 0)
+    a.phase = .On
+    assert island.awake.detail(a, 60, false) == "3h 59m left · stops at 20%"
+    assert island.awake.detail(a, 14370, false) == "1m left · stops at 20%"
+    assert island.awake.detail(island.awake.off(), 0, true) == "Charge above 20% first"
+}
+
+/// Runs the real loop with a fake pmset in a folder with awkward characters, and waits for it to
+/// end. Gives what was set while it ran, then after.
+fn rehearse(battery: str, until_s: i64, remove_keep: bool, pid: u32) -> str needs { std.sys.Host } fails { std.sys.IoError } {
+    let tmp = std.test.TempDir.with_prefix("island awake's")?
+    defer tmp.close_quiet()
+    let fake = std.path.join(tmp.path(), "pmset")
+    let keep = std.path.join(tmp.path(), "keep")
+    std.sys.Fs.write_atomic(fake, std.bytes.of_str("#!/bin/sh\nif [ $$1 = -g ]; then echo \"$battery\"; else echo $$3 >> \"$$0.log\"; fi\n"))?
+    std.sys.Fs.write_atomic(keep, std.bytes.of_str("on\n"))?
+    let log = island.awake.quoted("$fake.log")
+    let end = if remove_keep { "/bin/rm ${island.awake.quoted(keep)}" } else { ":" }
+    let cmd = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "/bin/chmod 700 ${island.awake.quoted(fake)}\n${island.awake.script(fake, keep, pid, until_s)}/bin/sleep 1\n/bin/cat $log\n$end\nwait\necho then\n/bin/cat $log")
+    std.sys.timeout(mut cmd, 9000000000)
+    let out = std.sys.Process.run_status(cmd)?
+    out.stdout.replace("\n", " ").trim().clone()
+}
+
+test "sleep comes back after stop, time up, a low battery, or a lost app" {
+    provide { std.sys.Host } {
+        let me = std.sys.Process.pid()
+        let full = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=22151267)\t75%; discharging; 5:05 remaining"
+        let low = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=22151267)\t20%; discharging; 0:40 remaining"
+        let low_on_power = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=22151267)\t9%; charging; 2:05 remaining"
+        // Stays on until the stop.
+        assert island.awake.rehearse(full, 0, true, me)? == "1 then 1 0"
+        assert island.awake.rehearse(low_on_power, 0, true, me)? == "1 then 1 0"
+        // Ends by itself.
+        assert island.awake.rehearse(full, 1000, false, me)? == "1 0 then 1 0"
+        assert island.awake.rehearse(low, 0, false, me)? == "1 0 then 1 0"
+        assert island.awake.rehearse(full, 0, false, 99999999)? == "1 0 then 1 0"
+    }
+}

@@ -43,6 +43,12 @@ Claude Code sends `permission_prompt` only after about six seconds, so `Permissi
 
 The drop is a set of rendered frames in `macos/drip.bin`. Without that file, only the card shows.
 
+## Keep awake
+
+Only an administrator can stop a Mac from sleeping when the lid closes, so macOS asks for your password. Blood Island does not see it. The password starts one small loop that runs `pmset -a disablesleep 1`, waits, and then sets it back to 0.
+
+The loop runs apart from the app. It checks every two seconds that the app is still running, so a crash cannot leave your Mac awake. Nothing is installed, and the loop ends with the session.
+
 ## Usage numbers
 
 Each tool writes its logs differently, so each one has its own reader. The readers remove duplicates, because tools write the same message more than once. Finished days do not change, so they are read once and kept.
@@ -58,6 +64,7 @@ When a log cannot be read completely, the tool says **unavailable**. A wrong num
 | `*_view.blood`, `chrome.blood`, `peek.blood` | Pages, tabs, closed-pill notices |
 | `scan*.blood`, `usage*.blood`, `week.blood` | Reading and adding up AI usage |
 | `alerts.blood`, `drip.blood` | Hooks, alert events, blood drip |
+| `awake.blood` | Keeping the Mac awake |
 | `music.blood`, `scan_music.blood` | Apple Music |
 | `lyrics.blood`, `lyrics_view.blood` | Lyrics lookup, timing and display |
 | `macos/` | App bundle, disk image and the setup app (Swift) |

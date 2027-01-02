@@ -1,0 +1,121 @@
+namespace island.awake
+
+// Keeps the Mac running with the lid closed. Only root can change that setting, so macOS asks
+// for a password once for each session. A root loop then turns sleep back on by itself.
+
+@derive(Copy, Eq)
+pub enum Phase { Off, Asking, On, Stopping }
+
+@derive(Copy)
+pub struct Awake {
+    pub phase: island.awake.Phase
+    /// Wall clock second when it ends. 0 means no limit.
+    pub until_s: i64
+    /// False when sleep was already off at launch, so no loop of ours will turn it back on.
+    pub ours: bool
+}
+
+pub fn off() -> island.awake.Awake { island.awake.Awake { phase: .Off, until_s: 0, ours: false } }
+
+pub fn begin(mins: u64, now_s: i64) -> island.awake.Awake {
+    island.awake.Awake { phase: .Asking, until_s: if mins == 0 { 0 } else { now_s + mins.to_i64() * 60 }, ours: true }
+}
+
+/// The phase after reading the real setting. `stuck` means a stop had its time and did not work.
+pub fn Awake.seen(mut a: island.awake.Awake, sleep_off: bool, stuck: bool) {
+    if !sleep_off {
+        a = island.awake.off()
+        return
+    }
+    if a.phase is .Off { a.until_s = 0 }
+    if a.phase is .Stopping {
+        if !stuck { return }
+        a.ours = false
+    }
+    a.phase = .On
+}
+
+pub fn title(a: island.awake.Awake) -> str {
+    if a.phase is .On { "Staying awake" } else { "Keep awake" }
+}
+
+pub fn detail(a: island.awake.Awake, now_s: i64, low_battery: bool) -> str {
+    match a.phase {
+        .Asking => "Waiting for your password"
+        .Stopping => "Turning off…"
+        .On => if !a.ours { "Sleep is off. Stop needs your password." }
+            else if a.until_s == 0 { "Until you stop it · stops at ${island.battery.LOW_PCT}%" }
+            else { "${island.awake.left(a.until_s - now_s)} left · stops at ${island.battery.LOW_PCT}%" }
+        .Off => if low_battery { "Charge above ${island.battery.LOW_PCT}% first" } else { "Works with the lid closed" }
+    }
+}
+
+fn left(secs: i64) -> str {
+    let mins = if secs <= 0 { 0 } else { (secs + 59) / 60 }
+    if mins >= 60 { "${mins / 60}h ${mins % 60}m" } else { "${mins}m" }
+}
+
+/// `pmset -g` lists SleepDisabled as 1 while closing the lid does not sleep the Mac.
+pub fn parse(text: str) -> bool {
+    for line in text.lines() {
+        let row = line.trim()
+        if row.starts_with("SleepDisabled") { return row.ends_with("1") }
+    }
+    false
+}
+
+pub fn read() -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/pmset")
+    std.sys.timeout(mut cmd, 1000000000)
+    std.sys.arg(mut cmd, "-g")
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return false }
+    island.awake.parse(out.stdout)
+}
+
+fn quoted(text: str) -> str {
+    let inner = text.replace("'", "'\\''")
+    "'$inner'"
+}
+
+/// Runs as root. The loop ends when `keep` is gone, the app is gone, time is up, or a battery
+/// reaches the limit. Every way out turns sleep back on. It writes no files.
+pub fn script(pmset: str, keep: str, pid: u32, until_s: i64) -> str {
+    let set = island.awake.quoted(pmset)
+    let out: str = "$set -a disablesleep 1 || exit 1\n(\n"
+    out.push("trap '' HUP\ntrap 'exit 0' TERM INT\ntrap \"$set -a disablesleep 0\" EXIT\nn=0\n")
+    out.push("while [ -e ${island.awake.quoted(keep)} ] && /bin/kill -0 $pid 2>/dev/null; do\n")
+    if until_s > 0 { out.push("  [ \"$$(/bin/date +%s)\" -lt $until_s ] || break\n") }
+    out.push("  if [ $$((n % 15)) -eq 0 ]; then\n    b=$$($set -g batt)\n    case \"$$b\" in *\"'Battery Power'\"*)\n")
+    out.push("      p=$$(echo \"$$b\" | /usr/bin/sed -n 's/.*[^0-9]\\([0-9][0-9]*\\)%.*/\\1/p')\n")
+    out.push("      [ -n \"$$p\" ] && [ \"$$p\" -le ${island.battery.LOW_PCT} ] && break ;;\n    esac\n  fi\n")
+    out.push("  n=$$((n + 1))\n  /bin/sleep 2\ndone\n) </dev/null >/dev/null 2>&1 &\n")
+    out
+}
+
+/// Shows the macOS password dialog, then runs `script` as root.
+fn ask(script: str, why: str) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/osascript")
+    for line in ["on run argv", "do shell script (item 1 of argv) with prompt (item 2 of argv) with administrator privileges", "end run"] {
+        std.sys.arg(mut cmd, "-e")
+        std.sys.arg(mut cmd, line)
+    }
+    std.sys.arg(mut cmd, script)
+    std.sys.arg(mut cmd, why)
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stdin = .Null
+    opts.stdout = .Null
+    opts.stderr = .Null
+    opts.detached = true
+    let child = std.sys.spawn_io(cmd, opts) catch { std.sys.IoError { .. } => return .None }
+    .Some(child)
+}
+
+pub fn start(keep: str, until_s: i64) -> Option<std.sys.IoChild> needs { std.sys.Fs, std.sys.Process } {
+    std.sys.Fs.write_atomic(keep, std.bytes.of_str("on\n")) catch { std.sys.IoError { .. } => return .None }
+    island.awake.ask(island.awake.script("/usr/bin/pmset", keep, std.sys.Process.pid(), until_s), "Blood Island wants to keep your Mac awake with the lid closed.")
+}
+
+/// For a setting that no loop of ours is watching.
+pub fn force_stop() -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    island.awake.ask("/usr/bin/pmset -a disablesleep 0", "Blood Island wants to let your Mac sleep again.")
+}

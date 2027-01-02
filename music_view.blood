@@ -3,12 +3,12 @@ namespace island.musicview
 /// Closed pill. Mini art and bars sit in the notch wings. Approval stays visible.
 /// Countdown wins over music while a timer is active. Idle is a plain pill, unless the battery is low.
 pub fn draw_collapsed(s_music: island.music.NowPlaying, timer: island.timer.Timer, approval: Option<island.alerts.Event>, mut v: ui.View<island.Msg>, opacity: f32) {
-    island.musicview.draw_collapsed_placed(s_music, timer, approval, .None, mut v, opacity, island.layout.COLLAPSED_W, island.musicview.clearance_screen(), ui.ImageId.none(), false, "", island.theme.music())
+    island.musicview.draw_collapsed_placed(s_music, timer, approval, .None, mut v, opacity, island.layout.COLLAPSED_W, island.musicview.clearance_screen(), ui.ImageId.none(), false, "", island.theme.music(), false)
 }
 
 /// Same closed pill, using live geometry and an uploaded mini artwork id.
 /// `main.blood` should call this once it has `pill_w`, `screen`, and the image.
-pub fn draw_collapsed_placed(s_music: island.music.NowPlaying, timer: island.timer.Timer, approval: Option<island.alerts.Event>, battery: Option<island.battery.Battery>, mut v: ui.View<island.Msg>, opacity: f32, pill_w: f32, screen: island.layout.Screen, art: ui.ImageId, reduce_motion: bool, finish_tool: str, accent: ui.Color) {
+pub fn draw_collapsed_placed(s_music: island.music.NowPlaying, timer: island.timer.Timer, approval: Option<island.alerts.Event>, battery: Option<island.battery.Battery>, mut v: ui.View<island.Msg>, opacity: f32, pill_w: f32, screen: island.layout.Screen, art: ui.ImageId, reduce_motion: bool, finish_tool: str, accent: ui.Color, awake: bool) {
     let wings = island.layout.wing_centers(pill_w, screen)
     let left_w = island.musicview.wing_box(wings.0)
     let right_w = island.musicview.wing_box(pill_w - wings.1)
@@ -16,7 +16,7 @@ pub fn draw_collapsed_placed(s_music: island.music.NowPlaying, timer: island.tim
     // drops the mini art into the vertical centre.
     v.row("compact", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
         v.col("left-wing", ui.Box { w: .Fixed { pt: left_w }, h: .Hug, align: .Center, justify: .Center }) { mut v =>
-            island.musicview.draw_left_wing(s_music, timer, approval, battery, mut v, opacity, art, left_w, finish_tool)
+            island.musicview.draw_left_wing(s_music, timer, approval, battery, mut v, opacity, art, left_w, finish_tool, awake)
         }
         v.space()
         v.col("right-wing", ui.Box { w: .Fixed { pt: right_w }, h: .Hug, align: .Center, justify: .Center }) { mut v =>
@@ -171,7 +171,7 @@ pub fn fitted_artist(music: island.music.NowPlaying) -> str {
     ui.tokens.fit(line, 34, .Right)
 }
 
-fn draw_left_wing(music: island.music.NowPlaying, timer: island.timer.Timer, approval: Option<island.alerts.Event>, battery: Option<island.battery.Battery>, mut v: ui.View<island.Msg>, opacity: f32, art: ui.ImageId, wing_w: f32, finish_tool: str) {
+fn draw_left_wing(music: island.music.NowPlaying, timer: island.timer.Timer, approval: Option<island.alerts.Event>, battery: Option<island.battery.Battery>, mut v: ui.View<island.Msg>, opacity: f32, art: ui.ImageId, wing_w: f32, finish_tool: str, awake: bool) {
     if approval is .None && !finish_tool.is_empty() {
         v.col("finish-tick", ui.Box {
             w: .Fixed { pt: 16.0 }
@@ -195,6 +195,8 @@ fn draw_left_wing(music: island.music.NowPlaying, timer: island.timer.Timer, app
     let kind = island.musicview.collapsed_kind(music, timer, approval)
     if kind == "plain" && island.battery.low(battery) && battery is .Some(b) {
         island.icons.draw_battery(mut v, "low-battery", b, 22.0, opacity)
+    } else if kind == "plain" && awake {
+        island.icons.draw(mut v, "awake-mark", "laptop", 15.0, island.theme.done().with_alpha(opacity))
     }
     if kind == "plain" { return }
     if kind == "timer" {

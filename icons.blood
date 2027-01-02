@@ -32,6 +32,7 @@ priv fn paint(mut c: ui.canvas.Ctx, kind: str, canvas: f32, glyph: f32, ink: ui.
     else if kind == "shuffle" { island.icons.shuffle(mut c, s, ox, oy, ink) }
     else if kind == "heart" { island.icons.heart(mut c, s, ox, oy, ink) }
     else if kind == "lyrics" { island.icons.lyrics(mut c, s, ox, oy, ink) }
+    else if kind == "laptop" { island.icons.laptop(mut c, s, ox, oy, ink) }
     else if kind == "cup" { island.icons.cup(mut c, s, ox, oy, ink) }
     else if kind == "reset" { island.icons.reset(mut c, s, ox, oy, ink) }
 }
@@ -194,6 +195,19 @@ priv fn lyrics(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
     }
     c.line(island.icons.pt(ox, oy, s, 5.2, 5.7), island.icons.pt(ox, oy, s, 10.8, 5.7), st)
     c.line(island.icons.pt(ox, oy, s, 5.2, 8.3), island.icons.pt(ox, oy, s, 8.6, 8.3), st)
+}
+
+/// Open laptop with two eyes: the Mac is awake.
+priv fn laptop(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.5 * s, ink, caps: ui.CAP_ROUND }
+    let p = [(3.4f32, 3.0f32), (12.6f32, 3.0f32), (12.6f32, 10.4f32), (3.4f32, 10.4f32)]
+    for i in 0..4 {
+        let a = p[i]
+        let b = p[(i + 1) % 4]
+        c.line(island.icons.pt(ox, oy, s, a.0, a.1), island.icons.pt(ox, oy, s, b.0, b.1), st)
+    }
+    c.line(island.icons.pt(ox, oy, s, 1.4, 13.0), island.icons.pt(ox, oy, s, 14.6, 13.0), st)
+    for x in [6.4f32, 9.6f32] { c.line(island.icons.pt(ox, oy, s, x, 6.1), island.icons.pt(ox, oy, s, x, 7.3), st) }
 }
 
 priv fn cup(mut c: ui.canvas.Ctx, s: f32, ox: f32, oy: f32, ink: ui.Color) {

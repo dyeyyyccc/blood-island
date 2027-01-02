@@ -10,7 +10,7 @@ Facts about Blood Island: pages, notices, flags, files and permissions. To learn
 | Music | Artwork, title, artist, seek bar, lyrics if you turn them on | Shuffle, previous, play or pause, next, favourite, lyrics. Click or drag the seek bar to move through the song. |
 | Timer | Draining ring, countdown, sessions finished today | 5, 15, 25 and 50 minute presets, start or pause, reset, +5 min, breaks |
 | Usage | Tokens today, the last seven days, one bar for each tool | None |
-| Settings | Alert state | Mute alerts, Set up…, Quit |
+| Settings | Keep awake state, alert state | Keep awake for 1, 4 or 8 hours or with no limit, stop, mute alerts, Set up…, Quit |
 
 ## Closed pill
 
@@ -20,6 +20,7 @@ The pill shows one thing at a time. The first match in this list wins:
 2. A timer that is running, paused or done.
 3. Music that is playing or paused.
 4. A battery at 20% or lower, when the charger is not connected.
+5. A laptop mark, while your Mac is kept awake.
 
 ## Notices
 
@@ -28,6 +29,7 @@ The closed pill drops down for about three seconds when:
 - a new song starts
 - the charger is connected or removed
 - a focus session or a break ends
+- keep awake starts or ends
 
 An open island or an alert cancels the notice.
 
@@ -37,6 +39,17 @@ An open island or an alert cancels the notice.
 - **+5 min** stops adding time at 99 minutes.
 - A 5 or 15 minute break is offered when a focus session ends. After the break, the timer goes back to your focus length.
 - A timer that was running when the app closed comes back paused.
+
+## Keep awake
+
+Your Mac does not sleep while this is on, also with the lid closed and on battery. Sleep comes back when:
+
+- you choose **Stop**
+- the time you chose ends
+- the battery reaches 20% without a charger
+- Blood Island quits or crashes, or your Mac shuts down normally
+
+After a sudden power loss, the setting can stay on. Blood Island checks at launch, and **Stop** then asks for your password.
 
 ## Lyrics
 
@@ -109,5 +122,6 @@ Blood Island keeps its files in `~/Library/Application Support/Island`.
 | Permission | Why |
 | --- | --- |
 | Automation → Music | To show and control the current track |
+| Administrator password | To keep your Mac awake with the lid closed. Asked once for each session. |
 
 Accessibility and Screen Recording are not required. Blood Island does not start Music.

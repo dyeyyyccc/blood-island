@@ -30,6 +30,9 @@ pub enum Msg {
     Shuffle
     Favorite
     Lyrics
+    /// Minutes. 0 means no limit.
+    Awake(u64)
+    AwakeStop
 }
 
 pub struct State {
@@ -110,6 +113,12 @@ pub struct State {
     tight: bool
     lyrics_on: bool
     lyrics: island.lyrics.Song
+    awake: island.awake.Awake
+    /// The change the user asked for, until a job takes it.
+    awake_wanted: bool
+    /// 0 until the real setting has been read once.
+    last_awake_ms: u64
+    awake_stop_ms: u64
 }
 
 fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
@@ -247,7 +256,8 @@ fn draw_collapsed(s: State, mut v: ui.View<Msg>, opacity: f32) {
         s.music_art_mini,
         s.reduce_motion,
         done,
-        s.accent
+        s.accent,
+        s.awake.phase is .On
     )
 }
 
@@ -307,7 +317,7 @@ fn draw_tab_page(s: State, tab: island.tabs.Tab, mut v: ui.View<Msg>, opacity: f
     v.row_ix(slot, ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
         if lead > 0.0 { v.spacer("tab-page-lead", .Fixed { pt: lead }, .Fill) }
         if s.settings_open {
-            island.settings.draw_page(s.alerts_muted, mut v, opacity, elapsed)
+            island.settings.draw_page(s.alerts_muted, s.awake, island.battery.low(s.battery), s.last_wall_ms / 1000, mut v, opacity, elapsed)
         } else if !s.alert_line.is_empty() {
             let approval = needs_you_alert(s) || s.alert_input
             island.alertview.draw_takeover(s.alert_tool, s.alert_folder, approval, s.alert_input, mut v, opacity, elapsed)
@@ -406,6 +416,14 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } 
         .Favorite => if music_controls_live(s) {
             s.music.favorite = !s.music.favorite
             s.pending_music = "favorite"
+        }
+        .Awake(mins) => if s.awake.phase is .Off {
+            s.awake = island.awake.begin(mins, s.last_wall_ms / 1000)
+            s.awake_wanted = true
+        }
+        .AwakeStop => if s.awake.phase is .On {
+            s.awake.phase = .Stopping
+            s.awake_wanted = true
         }
         .Lyrics => {
             s.lyrics_on = !s.lyrics_on
@@ -830,6 +848,10 @@ fn fresh_state_demo(demo_open: bool, demo_sample: bool, demo_alert: str, work_di
         tight: false
         lyrics_on: false
         lyrics: island.lyrics.blank("", .Off)
+        awake: island.awake.off()
+        awake_wanted: false
+        last_awake_ms: 0
+        awake_stop_ms: 0
     }
 }
 
@@ -1196,6 +1218,40 @@ fn sync_lyrics(mut s: State, move job: Option<std.sys.IoChild>) -> Option<std.sy
     move job
 }
 
+/// Start or stop keeping the Mac awake, and follow the real setting. Reading it stalls for a few
+/// milliseconds, so that waits for the pill to rest.
+fn sync_awake(mut s: State, move job: Option<std.sys.IoChild>) -> Option<std.sys.IoChild> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let keep = std.path.join(s.work_dir, "awake.on")
+    let now = now_ms()
+    if s.awake_wanted {
+        s.awake_wanted = false
+        if s.demo_sample {
+            s.awake.phase = if s.awake.phase is .Asking { .On } else { .Off }
+            return move job
+        }
+        abort_job(move job)
+        s.last_awake_ms = now
+        if s.awake.phase is .Asking { return island.awake.start(keep, s.awake.until_s) }
+        s.awake_stop_ms = now
+        if !s.awake.ours { return island.awake.force_stop() }
+        // The root loop sees this within two seconds. No password is needed.
+        std.sys.Fs.remove(keep) catch { std.sys.IoError { .. } => {} }
+        return .None
+    }
+    if s.demo_sample || job is .Some(_) { return move job }
+    let asked = s.awake.phase is .Asking
+    let wait: u64 = if s.awake.phase is .Stopping { 1000 } else { 5000 }
+    let due = s.last_awake_ms == 0 || asked || !(s.awake.phase is .Off) && now - s.last_awake_ms >= wait && s.spring.settled()
+    if !due { return move job }
+    s.last_awake_ms = now
+    let was = s.awake.phase
+    s.awake.seen(island.awake.read(), now - s.awake_stop_ms > 6000)
+    // The island closes while the password dialog is up, so the closed pill says it worked.
+    if asked && s.awake.phase is .On { s.peek.show("laptop", "Staying awake", "", island.theme.done(), now) }
+    if was is .On | .Stopping && s.awake.phase is .Off { s.peek.show("laptop", "Your Mac can sleep again", "", island.theme.mute(), now) }
+    move job
+}
+
 fn maybe_spawn(mut s: State, pending_music: str, mut music_job: Option<std.sys.IoChild>, mut usage_job: Option<std.sys.IoChild>) needs { std.sys.Fs, std.sys.Process } {
     if s.demo_sample { return }
     let now = now_ms()
@@ -1478,6 +1534,7 @@ pub fn main() -> u8 {
         let setup_job: Option<std.sys.IoChild> = .None
         let week_job: Option<std.sys.IoChild> = .None
         let lyrics_job: Option<std.sys.IoChild> = .None
+        let awake_job: Option<std.sys.IoChild> = .None
         s.setup_requested = !demo && !sample && focus_secs == 0 && demo_alert.is_empty() && read_job_text(std.path.join(island.alerts.support_dir(home), "setup-v1")) is .None
         while r.next(mut s, shell, draw, on) {
             if quit_signal_pending(signals) { break }
@@ -1521,6 +1578,7 @@ pub fn main() -> u8 {
                 sync_demo_art(mut s, mut w)
             }
             note_changes(mut s)
+            awake_job = sync_awake(mut s, poll_job(move awake_job))
             lyrics_job = sync_lyrics(mut s, poll_job(move lyrics_job))
             if week_job is .None {
                 abort_job(move week_job)
@@ -1544,6 +1602,7 @@ pub fn main() -> u8 {
         abort_job(move usage_job)
         abort_job(move week_job)
         abort_job(move lyrics_job)
+        abort_job(move awake_job)
         let _ = write_timer(s)
         let cleaned = try {
             std.sys.Fs.remove_tree(work)?
