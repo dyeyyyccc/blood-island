@@ -318,7 +318,7 @@ priv fn digit_col(mut v: ui.View<island.Msg>, key: str, shown: str, previous: st
     }
 }
 
-priv fn preset(mut v: ui.View<island.Msg>, key: str, label: str, msg: island.Msg, on: bool, opacity: f32) {
+pub fn preset(mut v: ui.View<island.Msg>, key: str, label: str, msg: island.Msg, on: bool, opacity: f32) {
     v.button_box(key, label, .Fill, .Fixed { pt: 30.0 }, v.style(ui.Style {
         color: .Some(if on { island.theme.timer() } else { island.theme.ink() })
         bg: .Some(if on { island.theme.timer().with_alpha(0.20) } else { island.theme.chip() })

@@ -28,6 +28,10 @@ The app is not notarized by Apple, so macOS can show a warning the first time. [
 
 ![Music page with lyrics that follow the song](screenshots/lyrics.png)
 
+**Keeps your Mac awake.** Close the lid and your agents keep working. Sleep comes back at the time you choose, or at 20% battery.
+
+![Settings page with the keep awake times](screenshots/settings.png)
+
 **Keeps you focused.** Run a session, take a break, and see how many you finished today.
 
 ![Timer page at 25 minutes](screenshots/timer.png)

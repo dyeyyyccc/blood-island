@@ -24,3 +24,48 @@ test "menu keeps the shared open and muted fields" {
     assert open_muted.open
     assert open_muted.muted
 }
+
+struct Probe {
+    awake: island.awake.Awake
+    low: bool
+    seen: Vec<island.Msg>
+}
+
+fn probe_draw(p: Probe, mut v: ui.View<island.Msg>) {
+    v.col("root", ui.Box { w: .Fixed { pt: island.layout.PAGE_W }, h: .Fixed { pt: island.layout.PAGE_H } }) { mut v =>
+        island.settings.draw_page(false, p.awake, p.low, 0, mut v, 1.0, 10.0)
+    }
+}
+
+fn probe_on(mut p: Probe, move msg: island.Msg, move cmds: ui.Cmds<island.Msg>) -> ui.Cmds<island.Msg> {
+    p.seen.push(msg)
+    cmds
+}
+
+fn click(awake: island.awake.Awake, low: bool, at: Vec<(f32, f32)>) -> Vec<island.Msg> {
+    let w = ui.Scene.open<island.Msg>(128, island.layout.PAGE_W, island.layout.PAGE_H)
+    let sh = ui.Window.headless(.Dark)
+    let app = Probe { awake, low, seen: [] }
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, probe_draw)
+    for p in at {
+        w.input_with(mut app, .Down { x: p.0, y: p.1 }, probe_draw, probe_on)
+        w.input_with(mut app, .Up { x: p.0, y: p.1 }, probe_draw, probe_on)
+    }
+    app.seen.clone()
+}
+
+test "keep awake offers times when off, and only stop when on" {
+    let seen = island.settings.click(island.awake.off(), false, [(330.0, 36.0), (535.0, 36.0), (100.0, 130.0), (292.0, 130.0), (480.0, 130.0)])
+    assert seen.len() == 5
+    assert seen[0] is .Awake(60)
+    assert seen[1] is .Awake(0)
+    assert seen[2] is .Mute
+    assert seen[3] is .Setup
+    assert seen[4] is .Quit
+    let on = island.awake.begin(0, 0)
+    on.phase = .On
+    let stop = island.settings.click(on, false, [(330.0, 36.0), (535.0, 36.0)])
+    assert stop.len() == 1
+    assert stop[0] is .AwakeStop
+    assert island.settings.click(island.awake.off(), true, [(330.0, 36.0), (535.0, 36.0)]).is_empty()
+}

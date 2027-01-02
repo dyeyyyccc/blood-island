@@ -6,6 +6,7 @@ Short steps for one task each.
 - [Mute or remove alerts](#mute-or-remove-alerts)
 - [Let Blood Island control Music](#let-blood-island-control-music)
 - [Show lyrics](#show-lyrics)
+- [Keep your Mac awake with the lid closed](#keep-your-mac-awake-with-the-lid-closed)
 - [Quit the app](#quit-the-app)
 - [Build from source](#build-from-source)
 - [Make a disk image](#make-a-disk-image)
@@ -51,6 +52,17 @@ If you chose **Don't Allow** the first time, open **System Settings → Privacy 
 Click it again to hide the lyrics. Blood Island remembers your choice. This sends the song title, artist and length to lrclib.net.
 
 If the page says **Could not load lyrics**, check your connection, then turn lyrics off and on.
+
+## Keep your Mac awake with the lid closed
+
+1. Open the island and choose the gear.
+2. Choose **1 hour**, **4 hours**, **8 hours** or **No limit**.
+3. Type your Mac password when macOS asks.
+4. Close the lid when the pill says **Staying awake**.
+
+To end it early, open the gear again and choose **Stop**.
+
+A closed Mac that is working gets warm. Do not put it in a bag while this is on.
 
 ## Quit the app
 
